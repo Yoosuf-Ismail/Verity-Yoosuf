@@ -1,16 +1,18 @@
-# Service to validate URLs before scanning
-# Checks format, protocol, and basic security
+from urllib.parse import urlparse
 
-import re
-
-def validate_url(url: str) -> bool:
-    """
-    Validate if the provided string is a properly formatted URL.
-    Returns True if valid, False otherwise.
-    """
-    pattern = re.compile(
-        r'^(https?:\/\/)?'  # http:// or https:// (optional)
-        r'([\da-z\.-]+)\.([a-z\.]{2,6})'  # domain
-        r'([\/\w \.-]*)*\/?$'  # path
-    )
-    return bool(pattern.match(url))
+def validate_url(url: str) -> dict:
+    if not url or not isinstance(url, str):
+        return {'valid': False, 'domain': None, 'url': None, 'error': 'URL must be a non-empty string'}
+    
+    url = url.strip()
+    if not url.startswith(('http://', 'https://')):
+        url = 'https://' + url
+    
+    try:
+        parsed = urlparse(url)
+        domain = parsed.netloc
+        if not domain:
+            return {'valid': False, 'domain': None, 'url': None, 'error': 'Could not extract domain'}
+        return {'valid': True, 'domain': domain, 'url': url, 'error': None}
+    except Exception as e:
+        return {'valid': False, 'domain': None, 'url': None, 'error': str(e)}

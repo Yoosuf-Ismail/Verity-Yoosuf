@@ -1,20 +1,34 @@
-# Combine results from different analysis modules to calculate a risk score
+from datetime import datetime, timezone
 
-def calculate_risk_score(scan_data: dict) -> int:
-    """
-    Example function to calculate risk score.
-    Input: dictionary containing results from modules (SSL, urgency, crypto)
-    Output: risk score (0-100)
-    """
-    score = 0
+def calculate_risk_score(ssl: dict, domain: dict, crypto: dict, urgency: dict) -> dict:
+    ssl_score     = ssl.get('risk_contribution', 0)     # max 25
+    domain_score  = domain.get('risk_contribution', 0)  # max 25
+    crypto_score  = crypto.get('risk_contribution', 0)  # max 30
+    urgency_score = urgency.get('risk_contribution', 0) # max 20
 
-    # Example weights
-    if scan_data.get("ssl_flag"):
-        score += 30
-    if scan_data.get("urgency_score", 0) > 0:
-        score += 40
-    if scan_data.get("crypto_detected"):
-        score += 30
+    raw_score = ssl_score + domain_score + crypto_score + urgency_score
+    final_score = min(100, max(0, raw_score))
 
-    # Cap score at 100
-    return min(score, 100)
+    if final_score >= 70:       verdict = 'HIGH RISK'
+    elif final_score >= 40:     verdict = 'SUSPICIOUS'
+    else:                       verdict = 'SAFE'
+
+    all_flags = (
+        ssl.get('flags', []) +
+        domain.get('flags', []) +
+        crypto.get('flags', []) +
+        urgency.get('flags', [])
+    )
+
+    return {
+        'score': final_score,
+        'verdict': verdict,
+        'flags': all_flags,
+        'breakdown': {
+            'ssl': ssl_score,
+            'domain': domain_score,
+            'crypto': crypto_score,
+            'urgency': urgency_score,
+        },
+        'timestamp': datetime.now(timezone.utc).isoformat()
+    }

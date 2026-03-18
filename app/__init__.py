@@ -9,6 +9,13 @@ def create_app():
     CORS(app)
 
     from .routes.scan_routes import scan_bp
-    app.register_blueprint(scan_bp, url_prefix="/api")
+    from .routes.user_routes import user_bp
+    from .routes.report_routes import report_bp
+    from .routes.crisis_routes import crisis_bp
+
+    app.register_blueprint(scan_bp, url_prefix='/api')
+    app.register_blueprint(user_bp, url_prefix='/api')
+    app.register_blueprint(report_bp, url_prefix='/api')
+    app.register_blueprint(crisis_bp, url_prefix='/api')
 
     return app
