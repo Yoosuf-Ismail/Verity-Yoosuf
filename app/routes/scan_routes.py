@@ -1,3 +1,6 @@
+# app/routes/scan_routes.py — THE SCAN ENDPOINT
+# Orchestrates all analysis services and returns a full risk report
+
 from flask import Blueprint, request, jsonify
 from datetime import datetime, timezone
 from ..services.url_validator import validate_url
@@ -19,7 +22,7 @@ def scan_url():
 
     url = data['url']
 
-    # Step 1: Validate URL
+    # STEP 1: Validate URL format AND check for suspicious URL patterns
     validation = validate_url(url)
     if not validation['valid']:
         return jsonify({'error': validation['error']}), 422
@@ -27,20 +30,27 @@ def scan_url():
     domain = validation['domain']
     url = validation['url']
 
-    # Step 2: Scrape the webpage
+    # STEP 2: Scrape the webpage content
     scrape_result = scrape_webpage(url)
     page_text = scrape_result.get('text', '')
 
-    # Step 3: Run all analysis modules
+    # STEP 3: Run all analysis modules
     ssl_result     = check_ssl(domain)
     domain_result  = check_domain(domain)
     crypto_result  = check_crypto_wallets(page_text)
     urgency_result = analyze_urgency(page_text)
 
-    # Step 4: Calculate risk score
-    risk = calculate_risk_score(ssl_result, domain_result, crypto_result, urgency_result)
+    # STEP 4: Calculate final risk score
+    # Now passing url validation result so URL patterns affect the score
+    risk = calculate_risk_score(
+        ssl_result,
+        domain_result,
+        crypto_result,
+        urgency_result,
+        url=validation
+    )
 
-    # Step 5: Build result
+    # STEP 5: Build the full result
     scan_document = {
         'url': url,
         'domain': domain,
@@ -48,16 +58,21 @@ def scan_url():
         'user_id': data.get('user_id', 'guest'),
         'score': risk['score'],
         'verdict': risk['verdict'],
+        'verdict_message': risk['verdict_message'],
+        'confidence': risk['confidence'],
         'flags': risk['flags'],
         'breakdown': risk['breakdown'],
-        'ssl': ssl_result,
-        'domain_info': domain_result,
-        'crypto': crypto_result,
-        'urgency': urgency_result,
+        'details': {
+            'ssl': ssl_result,
+            'domain': domain_result,
+            'crypto': crypto_result,
+            'urgency': urgency_result,
+            'url': validation,
+        },
         'page_title': scrape_result.get('title', ''),
     }
 
-    # Step 6: Save to Firestore
+    # STEP 6: Save to Firestore
     try:
         scan_id = save_scan_result(scan_document)
         scan_document['scan_id'] = scan_id
