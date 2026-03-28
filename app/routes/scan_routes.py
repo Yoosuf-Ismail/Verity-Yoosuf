@@ -46,9 +46,9 @@ def scan_url():
     page_text = scrape_result.get('text', '')
 
     # STEP 3: Run all analysis modules
-    ssl_result = check_ssl(domain)
-    domain_result = check_domain(domain)
-    crypto_result = check_crypto_wallets(page_text)
+    ssl_result     = check_ssl(domain)
+    domain_result  = check_domain(domain)
+    crypto_result  = check_crypto_wallets(page_text)
     urgency_result = analyze_urgency(page_text)
 
     try:
@@ -78,7 +78,7 @@ def scan_url():
     risk['flags'] += similarity_result.get('flags', []) + crisis_result.get('flags', [])
 
     # Re-evaluate verdict after adding new scores
-    if risk['score'] >= 60:
+    if risk['score'] >= 40:
         risk['verdict'] = 'HIGH RISK'
         risk['verdict_message'] = 'This website shows multiple scam indicators. Do not donate.'
     elif risk['score'] >= 30:
@@ -101,8 +101,8 @@ def scan_url():
         'flags': risk['flags'],
         'breakdown': risk['breakdown'],
         'matched_crisis': crisis_result.get('matched_crisis'),
-        'show_charities': risk['score'] >= 30,
-        'verified_charities': VERIFIED_CHARITIES if risk['score'] >= 30 else [],
+        'show_charities': risk['score'] >= 40,
+        'verified_charities': VERIFIED_CHARITIES if risk['score'] >= 40 else [],
         'details': {
             'ssl': ssl_result,
             'domain': domain_result,
