@@ -8,6 +8,9 @@ def create_app():
 
     CORS(app)
 
+    from .services.database_service import init_firebase
+    init_firebase()
+
     from .routes.scan_routes import scan_bp
     from .routes.user_routes import user_bp
     from .routes.report_routes import report_bp
@@ -17,5 +20,10 @@ def create_app():
     app.register_blueprint(user_bp, url_prefix='/api')
     app.register_blueprint(report_bp, url_prefix='/api')
     app.register_blueprint(crisis_bp, url_prefix='/api')
+
+    @app.route('/health')
+    def health():
+        from flask import jsonify
+        return jsonify({'status': 'ok', 'project': 'VERITY'})
 
     return app
