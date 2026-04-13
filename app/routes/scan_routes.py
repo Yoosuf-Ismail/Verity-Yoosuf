@@ -29,6 +29,19 @@ logger = get_logger(__name__)
 
 scan_bp = Blueprint("scan", __name__)
 
+LANGUAGE_DISPLAY_NAMES = {
+    "en": "English",
+    "si": "Sinhala",
+}
+
+
+def _clean_domain_for_lookup(domain: str) -> str:
+    """
+    Strips www. prefix and port, lowercases.
+    Used for verified charity lookup so 'www.unicef.org' matches 'unicef.org'.
+    """
+    return domain.lower().replace("www.", "").split(":")[0].strip()
+
 
 def _get_relevant_charities(matched_crisis_id: str | None, score: int) -> list:
     if score < 20:
@@ -38,12 +51,37 @@ def _get_relevant_charities(matched_crisis_id: str | None, score: int) -> list:
     return get_charities_for_crisis(matched_crisis_id)
 
 
+def _build_human_readable_summary(score: int, verdict: str, flags: list, is_verified: bool) -> str:
+    """
+    Builds a plain-English summary of the scan result suitable for display.
+    Avoids technical jargon, null values, and abbreviated field names.
+    """
+    if is_verified:
+        return "This domain belongs to a verified charity in our database."
+
+    if verdict == "SAFE":
+        if not flags:
+            return "No significant risk indicators were detected for this website."
+        return "No major risk indicators found. Minor informational flags are noted below."
+
+    if verdict == "SUSPICIOUS":
+        return (
+            f"This website has {len(flags)} suspicious characteristic(s). "
+            "Exercise caution before donating."
+        )
+
+    return (
+        f"This website has {len(flags)} risk indicator(s) and scored {score}/100. "
+        "Do not donate to this site."
+    )
+
+
 @scan_bp.route("/scan", methods=["POST"])
 @rate_limit(limit=60, window=3600)
 def scan_url():
     data = request.get_json()
     if not data or "url" not in data:
-        return jsonify({"error": "URL is required"}), 400
+        return jsonify({"error": "A URL is required"}), 400
 
     lang = request.args.get("lang", "en").lower()
     if lang not in SUPPORTED_LANGUAGES:
@@ -51,9 +89,9 @@ def scan_url():
     t = get_translations(lang)
 
     url = data["url"]
-    logger.info("Scan requested — url=%s user=%s lang=%s", url, data.get("user_id", "guest"), lang)
+    logger.info("Scan: url=%s user=%s lang=%s", url, data.get("user_id", "guest"), lang)
 
-    # STEP 1: Validate URL
+    # STEP 1: Validate URL format
     validation = validate_url(url)
     if not validation["valid"]:
         return jsonify({"error": validation["error"]}), 422
@@ -61,7 +99,7 @@ def scan_url():
     domain = validation["domain"]
     url    = validation["url"]
 
-    # STEP 2: Scrape webpage
+    # STEP 2: Scrape webpage content
     scrape_result = safe_run(
         scrape_webpage, url,
         default={"text": "", "title": "", "links": [], "error": "Scrape failed"},
@@ -69,17 +107,15 @@ def scan_url():
     )
     page_text = scrape_result.get("text", "")
 
-    # STEP 3: Run all analysis modules
-    _default_module = {"risk_contribution": 0, "flags": [], "error": "Module failed"}
+    # STEP 3: Run all detection modules
+    _default = {"risk_contribution": 0, "flags": [], "error": "Module failed"}
 
-    # ssl_checker.check_ssl takes exactly one argument: domain.
-    # Do NOT pass it via safe_run with keyword args — call the function directly.
-    ssl_result       = safe_run(check_ssl, domain, default=_default_module, label="ssl_checker")
-    domain_result    = safe_run(check_domain, domain, default=_default_module, label="domain_checker")
-    crypto_result    = safe_run(check_crypto_wallets, page_text, default=_default_module, label="crypto_checker")
-    urgency_result   = safe_run(analyze_urgency, page_text, default=_default_module, label="urgency_analyzer")
-    org_info_result  = safe_run(check_org_info, page_text, default=_default_module, label="org_info_checker")
-    blacklist_result = safe_run(check_blacklists, url, default=_default_module, label="blacklist_checker")
+    ssl_result        = safe_run(check_ssl, domain, default=_default, label="ssl_checker")
+    domain_result     = safe_run(check_domain, domain, default=_default, label="domain_checker")
+    crypto_result     = safe_run(check_crypto_wallets, page_text, default=_default, label="crypto_checker")
+    urgency_result    = safe_run(analyze_urgency, page_text, default=_default, label="urgency_analyzer")
+    org_info_result   = safe_run(check_org_info, page_text, default=_default, label="org_info_checker")
+    blacklist_result  = safe_run(check_blacklists, url, default=_default, label="blacklist_checker")
     similarity_result = safe_run(
         check_domain_similarity, domain,
         default={"risk_contribution": 0, "flags": []},
@@ -93,7 +129,7 @@ def scan_url():
         label="crisis_checker",
     )
 
-    # STEP 4: Calculate risk score
+    # STEP 4: Calculate combined risk score
     risk = calculate_risk_score(
         ssl=ssl_result,
         domain=domain_result,
@@ -115,7 +151,7 @@ def scan_url():
         + crisis_result.get("flags", [])
     )
 
-    # STEP 5: Apply verdict
+    # STEP 5: Assign verdict
     if risk["score"] >= 40:
         risk["verdict"]         = "HIGH RISK"
         risk["verdict_message"] = t["verdict"]["HIGH RISK"]
@@ -126,8 +162,10 @@ def scan_url():
         risk["verdict"]         = "SAFE"
         risk["verdict_message"] = t["verdict"]["SAFE"]
 
-    # STEP 6: Check verified charity
-    clean_domain = domain.lower().replace("www.", "").strip()
+    # STEP 6: Verified charity check
+    # Clean the domain (strip www.) before querying Firestore so that
+    # www.unicef.org correctly matches the stored domain 'unicef.org'.
+    clean_domain = _clean_domain_for_lookup(domain)
     is_verified_charity = safe_run(
         check_if_verified_charity, clean_domain,
         default=None, label="check_if_verified_charity",
@@ -150,7 +188,7 @@ def scan_url():
         charity_context       = "none"
         charity_context_label = ""
 
-    # STEP 8: Module error list
+    # STEP 8: Module error tracking
     module_errors = [
         name for name, result in [
             ("SSL",        ssl_result),
@@ -172,15 +210,22 @@ def scan_url():
         )
 
     # STEP 9: Build result document
+    # human_summary is a plain-English field for display — no technical jargon,
+    # no null values, no abbreviated words.
     scan_document = {
         "url":               url,
         "domain":            domain,
         "timestamp":         datetime.now(timezone.utc).isoformat(),
         "user_id":           data.get("user_id", "guest"),
         "language":          lang,
+        "language_name":     LANGUAGE_DISPLAY_NAMES.get(lang, lang),
         "score":             risk["score"],
         "verdict":           risk["verdict"],
         "verdict_message":   risk["verdict_message"],
+        "human_summary":     _build_human_readable_summary(
+                                 risk["score"], risk["verdict"],
+                                 risk["flags"], bool(is_verified_charity)
+                             ),
         "confidence":        risk["confidence"],
         "flags":             risk["flags"],
         "breakdown":         risk["breakdown"],
@@ -213,13 +258,13 @@ def scan_url():
     try:
         scan_id = save_scan_result(scan_document)
         scan_document["scan_id"] = scan_id
-        logger.info("Scan saved — id=%s score=%d verdict=%s domain=%s", scan_id, risk["score"], risk["verdict"], domain)
+        logger.info("Scan saved: id=%s score=%d verdict=%s domain=%s", scan_id, risk["score"], risk["verdict"], domain)
     except Exception as exc:
         logger.error("Failed to save scan result: %s", exc)
         scan_document["scan_id"]  = None
         scan_document["db_error"] = str(exc)
 
-    # STEP 11: Increment crisis scam counter if high risk
+    # STEP 11: Increment crisis scam counter for high-risk matches
     if matched_crisis_id and risk["score"] >= 40:
         safe_run(increment_crisis_scam_count, matched_crisis_id, default=None, label="increment_crisis_scam_count")
 
@@ -231,9 +276,14 @@ def get_scan_history():
     from app.services.database_service import get_user_scan_history
     user_id = request.args.get("user_id", "guest")
     history = get_user_scan_history(user_id)
-    return jsonify({"history": history, "user_id": user_id}), 200
+    return jsonify({"history": history, "count": len(history), "user_id": user_id}), 200
 
 
 @scan_bp.route("/languages", methods=["GET"])
 def supported_languages():
-    return jsonify({"languages": SUPPORTED_LANGUAGES}), 200
+    return jsonify({
+        "languages": [
+            {"code": code, "name": LANGUAGE_DISPLAY_NAMES.get(code, code)}
+            for code in SUPPORTED_LANGUAGES
+        ]
+    }), 200

@@ -3,4 +3,6 @@ venv/
 __pycache__/
 *.pyc
 .env
+.env.*
 firebase-adminsdk*.json
+crf-detection-system-76eaf-firebase-adminsdk.json

@@ -1,3 +1,4 @@
+import hashlib
 import os
 from datetime import datetime, timezone, timedelta
 
@@ -17,12 +18,11 @@ logger = get_logger(__name__)
 
 auth_bp = Blueprint("auth", __name__)
 
-JWT_SECRET = os.getenv("JWT_SECRET", "change-this-secret-in-production")
-JWT_ALGORITHM = "HS256"
+JWT_SECRET       = os.getenv("JWT_SECRET", "change-this-secret-in-production")
+JWT_ALGORITHM    = "HS256"
 JWT_EXPIRY_HOURS = 24
 
-# Whether to use HttpOnly cookies (True) or response body (False).
-# Always True in production. Set to False only for local API testing if needed.
+# Set USE_COOKIE_AUTH=false in .env for Postman testing only
 USE_COOKIE_AUTH = os.getenv("USE_COOKIE_AUTH", "true").lower() == "true"
 
 
@@ -30,8 +30,48 @@ def _hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
 
-def _check_password(password: str, hashed: str) -> bool:
-    return bcrypt.checkpw(password.encode(), hashed.encode())
+def _check_scrypt_password(password: str, stored_hash: str) -> bool:
+    """
+    Verifies against a legacy Werkzeug scrypt hash.
+    Format: scrypt:N:r:p$salt_b64$hash_b64
+    """
+    try:
+        import base64
+        method_part, salt_b64, hash_b64 = stored_hash.split("$")
+        _, n_str, r_str, p_str = method_part.split(":")
+        salt    = base64.b64decode(salt_b64)
+        derived = hashlib.scrypt(
+            password.encode(),
+            salt=salt,
+            n=int(n_str),
+            r=int(r_str),
+            p=int(p_str),
+            dklen=32,
+        )
+        return derived == base64.b64decode(hash_b64)
+    except Exception as exc:
+        logger.error("scrypt verification failed: %s", exc)
+        return False
+
+
+def _check_password(password: str, stored_hash: str) -> bool:
+    """
+    Verifies a password against its stored hash.
+    Supports both bcrypt (current) and legacy Werkzeug scrypt hashes.
+    Old scrypt users are automatically migrated to bcrypt on next login.
+    """
+    if not stored_hash:
+        return False
+    if stored_hash.startswith("scrypt:"):
+        return _check_scrypt_password(password, stored_hash)
+    if stored_hash.startswith(("$2b$", "$2a$", "$2y$")):
+        try:
+            return bcrypt.checkpw(password.encode(), stored_hash.encode())
+        except ValueError:
+            logger.error("bcrypt checkpw failed — hash may be malformed")
+            return False
+    logger.warning("Unknown hash format — rejecting login")
+    return False
 
 
 def _generate_token(user_id: str, username: str) -> str:
@@ -47,34 +87,29 @@ def _generate_token(user_id: str, username: str) -> str:
 def _decode_token(token: str) -> dict | None:
     try:
         return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except jwt.ExpiredSignatureError:
-        return None
-    except jwt.InvalidTokenError:
+    except (jwt.ExpiredSignatureError, jwt.InvalidTokenError):
         return None
 
 
 def _get_token_from_request() -> str | None:
-    """Extracts JWT from either the Authorization header or HttpOnly cookie."""
-    # Try Authorization: Bearer <token> header first
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.startswith("Bearer "):
-        return auth_header.split(" ", 1)[1]
-    # Fall back to cookie
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        return auth.split(" ", 1)[1]
     return request.cookies.get("auth_token")
 
 
 def require_auth(f):
-    """Decorator: validates JWT and injects user_id into kwargs."""
+    """Validates JWT and injects current_user_id/current_username into kwargs."""
     from functools import wraps
 
     @wraps(f)
     def wrapper(*args, **kwargs):
         token = _get_token_from_request()
         if not token:
-            return jsonify({"error": "Authentication required"}), 401
+            return jsonify({"error": "You must be logged in to do this"}), 401
         payload = _decode_token(token)
         if not payload:
-            return jsonify({"error": "Invalid or expired token"}), 401
+            return jsonify({"error": "Your session has expired. Please log in again."}), 401
         kwargs["current_user_id"] = payload["user_id"]
         kwargs["current_username"] = payload["username"]
         return f(*args, **kwargs)
@@ -82,17 +117,12 @@ def require_auth(f):
     return wrapper
 
 
-# ── Routes ─────────────────────────────────────────────────────────────────
-
 @auth_bp.route("/user/register", methods=["POST"])
 def register():
-    """
-    Public endpoint — no authentication required.
-    Creates a new user account.
-    """
+    """Public — no token needed. Passwords hashed with bcrypt, never returned."""
     data = request.get_json()
     if not data or not data.get("username") or not data.get("password"):
-        return jsonify({"error": "username and password are required"}), 400
+        return jsonify({"error": "Username and password are required"}), 400
 
     username = data["username"].strip().lower()
     password = data["password"]
@@ -102,23 +132,19 @@ def register():
     if len(password) < 8:
         return jsonify({"error": "Password must be at least 8 characters"}), 400
 
-    existing = get_user_by_username(username)
-    if existing:
-        return jsonify({"error": "Username already taken"}), 409
+    if get_user_by_username(username):
+        return jsonify({"error": "That username is already taken"}), 409
 
-    user_data = {
+    user_id = create_user({
         "username":      username,
         "password_hash": _hash_password(password),
         "created_at":    datetime.now(timezone.utc).isoformat(),
-    }
-    user_id = create_user(user_data)
+    })
+    logger.info("Registered: username=%s id=%s", username, user_id)
 
-    logger.info("New user registered: username=%s id=%s", username, user_id)
-
-    # Return minimal info — no token, no password hash
     return jsonify({
-        "message": "Account created successfully",
-        "user_id": user_id,
+        "message":  "Account created successfully",
+        "user_id":  user_id,
         "username": username,
     }), 201
 
@@ -127,51 +153,55 @@ def register():
 def login():
     """
     Authenticates a user and issues a JWT.
-    Token is set as an HttpOnly cookie (not exposed in response body).
-    For Postman/API testing the token is also returned in the body
-    when USE_COOKIE_AUTH=false in .env.
+
+    Production (USE_COOKIE_AUTH=true): token is stored in an HttpOnly cookie.
+    JavaScript cannot read HttpOnly cookies, which prevents token theft via XSS.
+    The browser sends the cookie automatically with every subsequent request —
+    the user and frontend never handle the token directly.
+
+    Development/Postman (USE_COOKIE_AUTH=false in .env): token is returned in
+    the response body so it can be pasted into the Authorization header.
     """
     data = request.get_json()
     if not data or not data.get("username") or not data.get("password"):
-        return jsonify({"error": "username and password are required"}), 400
+        return jsonify({"error": "Username and password are required"}), 400
 
     username = data["username"].strip().lower()
-    user = get_user_by_username(username)
+    user     = get_user_by_username(username)
 
     if not user or not _check_password(data["password"], user.get("password_hash", "")):
-        return jsonify({"error": "Invalid username or password"}), 401
+        return jsonify({"error": "Incorrect username or password"}), 401
+
+    # Migrate legacy scrypt hash to bcrypt transparently
+    if user.get("password_hash", "").startswith("scrypt:"):
+        try:
+            update_user(user["id"], {"password_hash": _hash_password(data["password"])})
+            logger.info("Migrated scrypt → bcrypt for user %s", username)
+        except Exception as exc:
+            logger.warning("Hash migration failed for %s: %s", username, exc)
 
     token = _generate_token(user["id"], username)
-    logger.info("User logged in: username=%s id=%s", username, user["id"])
+    logger.info("Login: username=%s id=%s", username, user["id"])
 
-    response_body: dict = {
-        "message":  "Login successful",
-        "user_id":  user["id"],
-        "username": username,
-    }
+    body = {"message": "Login successful", "user_id": user["id"], "username": username}
 
     if USE_COOKIE_AUTH:
-        # Secure HttpOnly cookie — token never touches JavaScript or response body
-        resp = make_response(jsonify(response_body), 200)
+        resp = make_response(jsonify(body), 200)
         resp.set_cookie(
-            "auth_token",
-            token,
+            "auth_token", token,
             httponly=True,
             secure=os.getenv("FLASK_ENV") == "production",
             samesite="Lax",
             max_age=JWT_EXPIRY_HOURS * 3600,
         )
         return resp
-    else:
-        # Development / Postman mode — token in body for easy testing
-        # Set USE_COOKIE_AUTH=false in .env to enable this
-        response_body["token"] = token
-        return jsonify(response_body), 200
+
+    body["token"] = token
+    return jsonify(body), 200
 
 
 @auth_bp.route("/user/logout", methods=["POST"])
 def logout():
-    """Clears the auth cookie."""
     resp = make_response(jsonify({"message": "Logged out successfully"}), 200)
     resp.delete_cookie("auth_token")
     return resp
@@ -181,51 +211,47 @@ def logout():
 @require_auth
 def update_account(**kwargs):
     """
-    Updates user account details.
-    Requires: Authorization: Bearer <token> header OR auth_token cookie.
+    Updates username or password. Requires authentication.
+    The user never manually handles tokens — the browser sends the cookie
+    automatically, or Postman sends the Bearer token from the login response.
     """
     current_user_id: str = kwargs["current_user_id"]
-
     data = request.get_json()
     if not data:
-        return jsonify({"error": "No fields to update"}), 400
+        return jsonify({"error": "No fields provided to update"}), 400
 
-    allowed_updates: dict = {}
+    updates: dict = {}
 
     if "username" in data:
-        new_username = data["username"].strip().lower()
-        if len(new_username) < 3:
+        new_name = data["username"].strip().lower()
+        if len(new_name) < 3:
             return jsonify({"error": "Username must be at least 3 characters"}), 400
-        # Check username not already taken by someone else
-        existing = get_user_by_username(new_username)
+        existing = get_user_by_username(new_name)
         if existing and existing["id"] != current_user_id:
-            return jsonify({"error": "Username already taken"}), 409
-        allowed_updates["username"] = new_username
+            return jsonify({"error": "That username is already taken"}), 409
+        updates["username"] = new_name
 
     if "password" in data:
         if len(data["password"]) < 8:
             return jsonify({"error": "Password must be at least 8 characters"}), 400
-        allowed_updates["password_hash"] = _hash_password(data["password"])
+        updates["password_hash"] = _hash_password(data["password"])
 
-    if not allowed_updates:
-        return jsonify({"error": "No valid fields provided (username or password)"}), 400
+    if not updates:
+        return jsonify({"error": "Provide username and/or password to update"}), 400
 
-    allowed_updates["updated_at"] = datetime.now(timezone.utc).isoformat()
-    update_user(current_user_id, allowed_updates)
-
-    logger.info("User account updated: user_id=%s", current_user_id)
+    updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+    update_user(current_user_id, updates)
+    logger.info("Account updated: user_id=%s fields=%s", current_user_id, list(updates.keys()))
     return jsonify({"message": "Account updated successfully"}), 200
 
 
 @auth_bp.route("/user/me", methods=["GET"])
 @require_auth
 def get_profile(**kwargs):
-    """Returns the current user's profile (no password hash)."""
-    current_user_id: str = kwargs["current_user_id"]
-    user = get_user_by_id(current_user_id)
+    """Returns profile info. Password hash is never included in any response."""
+    user = get_user_by_id(kwargs["current_user_id"])
     if not user:
         return jsonify({"error": "User not found"}), 404
-
     return jsonify({
         "user_id":    user["id"],
         "username":   user.get("username"),
