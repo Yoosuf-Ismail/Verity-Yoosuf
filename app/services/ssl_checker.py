@@ -1,114 +1,169 @@
-import ssl
 import socket
-from datetime import datetime
+import ssl
+from datetime import datetime, timezone
 
-# Free certificate authorities — suspicious when combined with new domain
-FREE_CERT_ISSUERS = ["let's encrypt", "zerossl", "buypass"]
+from app.utils.logger import get_logger
 
-# Trusted big issuers — never penalise these for cert age
-TRUSTED_ISSUERS = [
-    "google", "trust services", "amazon", "digicert", "digicert inc",
-    "comodo", "sectigo", "globalsign", "entrust", "verisign",
-    "thawte", "geotrust", "cloudflare", "microsoft", "ssl corporation",
-    "letsencrypt", "identrust"
-]
+logger = get_logger(__name__)
+
+
+def _get_ssl_weights() -> dict:
+    try:
+        from app.services.risk_scoring import _load_weights
+        return _load_weights().get("ssl", {})
+    except Exception:
+        return {}
+
 
 def check_ssl(domain: str) -> dict:
+    """
+    Checks SSL certificate validity, age, issuer, and domain match.
+
+    Cert age scoring philosophy:
+    - Missing/invalid cert          → 25 pts  genuine red flag
+    - Cert under 7 days old         → 15 pts  genuinely suspicious (brand new site)
+    - Cert 7-30 days old            →  5 pts  worth noting, not alarming
+    - Cert 30+ days old             →  0 pts  normal renewal cycle, no flag
+    - Cert expires within 14 days   → 10 pts  poor maintenance signal
+    - Free issuer (Let's Encrypt)   →  0 pts  used by millions of legitimate orgs
+    - Domain mismatch               → 20 pts  genuine red flag
+
+    Rationale: Major charities renew certs every 90 days via automation.
+    The previous threshold of 30 days caused false positives on legitimate
+    sites like savethechildren.org. Only certs under 7 days old are
+    genuinely suspicious — scam sites spin up right before a crisis appeal.
+    """
+    w = _get_ssl_weights()
+
+    SCORE_NO_CERT         = w.get("no_certificate",         25)
+    SCORE_UNDER_7_DAYS    = w.get("cert_age_under_7_days",  15)
+    SCORE_UNDER_30_DAYS   = w.get("cert_age_under_30_days",  5)
+    SCORE_EXPIRY_14_DAYS  = w.get("expiry_under_14_days",   10)
+    SCORE_DOMAIN_MISMATCH = w.get("domain_mismatch",        20)
+    CAP                   = 25
+
     try:
-        clean_domain = domain.split(':')[0]
+        from app.services.risk_scoring import _load_weights
+        CAP = _load_weights().get("module_caps", {}).get("ssl", 25)
+    except Exception:
+        pass
 
-        context = ssl.create_default_context()
-        with socket.create_connection((clean_domain, 443), timeout=10) as sock:
-            with context.wrap_socket(sock, server_hostname=clean_domain) as ssock:
-                cert = ssock.getpeercert()
+    clean_domain = domain.replace("www.", "").split(":")[0].lower()
 
-        issued_str = cert.get('notBefore', '')
-        expiry_str = cert.get('notAfter',  '')
+    try:
+        context  = ssl.create_default_context()
+        raw_conn = context.wrap_socket(
+            socket.create_connection((clean_domain, 443), timeout=10),
+            server_hostname=clean_domain,
+        )
+        cert = raw_conn.getpeercert()
+        raw_conn.close()
 
-        issued = datetime.strptime(issued_str, '%b %d %H:%M:%S %Y %Z')
-        expiry = datetime.strptime(expiry_str, '%b %d %H:%M:%S %Y %Z')
+    except ssl.SSLCertVerificationError:
+        return {
+            "has_ssl":           False,
+            "risk_contribution": min(CAP, SCORE_NO_CERT),
+            "flags": [
+                "SSL certificate is invalid or could not be verified — "
+                "this is a significant security risk"
+            ],
+        }
+    except (socket.timeout, ConnectionRefusedError, OSError) as exc:
+        return {
+            "has_ssl":           None,
+            "risk_contribution": 0,
+            "flags":             [],
+            "error":             str(exc),
+        }
+    except Exception as exc:
+        return {
+            "has_ssl":           None,
+            "risk_contribution": 0,
+            "flags":             [],
+            "error":             str(exc),
+        }
 
-        cert_age_days     = (datetime.utcnow() - issued).days
-        days_until_expiry = (expiry - datetime.utcnow()).days
+    flags: list[str] = []
+    risk:  int       = 0
 
-        issuer_dict = dict(x[0] for x in cert.get('issuer', []))
-        issuer_org  = issuer_dict.get('organizationName', 'Unknown').lower()
-        issuer_name = issuer_dict.get('organizationName', 'Unknown')
+    # ── Issuer ──────────────────────────────────────────────────────────────
+    issuer_dict = {k: v for tup in cert.get("issuer", []) for k, v in tup}
+    issuer      = issuer_dict.get("organizationName", "Unknown")
 
-        subject_dict = dict(x[0] for x in cert.get('subject', []))
-        cert_domain  = subject_dict.get('commonName', '')
+    # ── Certificate age ─────────────────────────────────────────────────────
+    not_before_str = cert.get("notBefore", "")
+    cert_age_days  = None
 
-        san_list = []
-        for ext in cert.get('subjectAltName', []):
-            if ext[0] == 'DNS':
-                san_list.append(ext[1].lower())
+    if not_before_str:
+        try:
+            not_before = datetime.strptime(
+                not_before_str, "%b %d %H:%M:%S %Y %Z"
+            ).replace(tzinfo=timezone.utc)
+            cert_age_days = (datetime.now(timezone.utc) - not_before).days
 
-        domain_in_cert = (
-            clean_domain.lower() in san_list or
-            cert_domain.lower() == clean_domain.lower() or
-            cert_domain.lower() == '*.' + '.'.join(clean_domain.lower().split('.')[1:])
+            if cert_age_days < 7:
+                risk += SCORE_UNDER_7_DAYS
+                flags.append(
+                    f"SSL certificate issued only {cert_age_days} days ago — "
+                    f"this site was set up very recently"
+                )
+            elif cert_age_days < 30:
+                risk += SCORE_UNDER_30_DAYS
+                flags.append(
+                    f"SSL certificate is {cert_age_days} days old — "
+                    f"site was set up or renewed recently"
+                )
+            # 30+ days: no flag — normal operation
+
+        except ValueError:
+            pass
+
+    # ── Certificate expiry ──────────────────────────────────────────────────
+    not_after_str     = cert.get("notAfter", "")
+    days_until_expiry = None
+
+    if not_after_str:
+        try:
+            not_after = datetime.strptime(
+                not_after_str, "%b %d %H:%M:%S %Y %Z"
+            ).replace(tzinfo=timezone.utc)
+            days_until_expiry = (not_after - datetime.now(timezone.utc)).days
+
+            if days_until_expiry < 14:
+                risk += SCORE_EXPIRY_14_DAYS
+                flags.append(
+                    f"SSL certificate expires in {days_until_expiry} days — "
+                    f"legitimate organisations maintain their certificates"
+                )
+        except ValueError:
+            pass
+
+    # ── Domain match ────────────────────────────────────────────────────────
+    san_list    = cert.get("subjectAltName", [])
+    cert_domain = san_list[0][1] if san_list else ""
+
+    domain_matches = any(
+        clean_domain == san[1].lstrip("*.")
+        or clean_domain.endswith("." + san[1].lstrip("*."))
+        for san in san_list
+        if san[0] == "DNS"
+    )
+
+    if not domain_matches and san_list:
+        risk += SCORE_DOMAIN_MISMATCH
+        flags.append(
+            "SSL certificate domain does not match the website domain — "
+            "possible impersonation"
         )
 
-        risk  = 0
-        flags = []
-
-        is_trusted_issuer = any(t in issuer_org for t in TRUSTED_ISSUERS)
-        is_free_issuer    = any(f in issuer_org for f in FREE_CERT_ISSUERS)
-
-        if not is_trusted_issuer:
-            if cert_age_days < 30:
-                risk += 20
-                flags.append(f'SSL certificate is only {cert_age_days} days old — very new')
-            elif cert_age_days < 90:
-                risk += 10
-                flags.append(f'SSL certificate is {cert_age_days} days old — relatively new')
-
-        if days_until_expiry < 14:
-            risk += 10
-            flags.append(f'SSL certificate expires in {days_until_expiry} days')
-
-        if is_free_issuer:
-            risk += 5
-            flags.append(f'Free SSL certificate from: {issuer_name}')
-
-        if not domain_in_cert:
-            risk += 20
-            flags.append(
-                f'Certificate domain ({cert_domain}) does not match '
-                f'scanned domain ({clean_domain})'
-            )
-
-        risk = min(25, risk)
-
-        return {
-            'has_ssl': True,
-            'cert_age_days': cert_age_days,
-            'days_until_expiry': days_until_expiry,
-            'expiry_date': expiry_str,
-            'issuer': issuer_name,
-            'cert_domain': cert_domain,
-            'domain_matches_cert': domain_in_cert,
-            'risk_contribution': risk,
-            'flags': flags
-        }
-
-    except ssl.SSLError as e:
-        return {
-            'has_ssl': False,
-            'risk_contribution': 25,
-            'flags': ['No valid SSL certificate — connection is insecure'],
-            'error': str(e)
-        }
-    except socket.timeout:
-        return {
-            'has_ssl': None,
-            'risk_contribution': 5,
-            'flags': ['SSL check timed out — could not verify certificate'],
-        }
-    except Exception as e:
-        return {
-            'has_ssl': None,
-            'risk_contribution': 0,
-            'flags': [],
-            'error': str(e)
-        }
+    return {
+        "has_ssl":             True,
+        "issuer":              issuer,
+        "cert_domain":         cert_domain,
+        "cert_age_days":       cert_age_days,
+        "expiry_date":         not_after_str,
+        "days_until_expiry":   days_until_expiry,
+        "domain_matches_cert": domain_matches,
+        "risk_contribution":   min(CAP, risk),
+        "flags":               flags,
+    }

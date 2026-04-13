@@ -1,0 +1,107 @@
+{
+  "_comment": "Verity detection scoring weights. Edit this file to adjust module contributions without code changes. All values are integers. Caps prevent any single module from dominating the score.",
+
+  "thresholds": {
+    "high_risk": 40,
+    "suspicious": 20
+  },
+
+  "module_caps": {
+    "ssl":        25,
+    "domain":     40,
+    "crypto":     60,
+    "urgency":    30,
+    "url":        30,
+    "blacklist":  60,
+    "org_info":   10,
+    "similarity": 20,
+    "crisis":     20
+  },
+
+  "ssl": {
+    "no_certificate":          25,
+    "cert_age_under_30_days":  20,
+    "cert_age_under_90_days":  10,
+    "expiry_under_14_days":    10,
+    "free_issuer":              5,
+    "domain_mismatch":         20
+  },
+
+  "domain": {
+    "age_under_30_days":       30,
+    "age_under_90_days":       20,
+    "age_under_180_days":      10,
+    "expiry_under_90_days":    10,
+    "suspicious_registrar":     5,
+    "rdap_failed":              5,
+    "abuse_score_over_80":     15,
+    "abuse_score_over_50":      8,
+    "abuse_score_over_20":      3,
+    "suspicious_hosting":       5,
+    "greynoise_malicious":     10,
+    "greynoise_noise":          5
+  },
+
+  "crypto": {
+    "unverified_wallet":       15,
+    "known_scam_base_low":     30,
+    "known_scam_base_medium":  45,
+    "known_scam_base_high":    60,
+    "risk_multiplier_critical": 1.5,
+    "risk_multiplier_high":    1.0,
+    "risk_multiplier_medium":  0.7,
+    "risk_multiplier_low":     0.4
+  },
+
+  "urgency": {
+    "urgency_per_phrase":      3,
+    "urgency_max":             10,
+    "payment_per_phrase":      4,
+    "payment_max":             12,
+    "emotional_per_phrase":    3,
+    "emotional_max":            8,
+    "false_legitimacy_per_phrase": 3,
+    "false_legitimacy_max":     8
+  },
+
+  "url": {
+    "ip_address":              20,
+    "url_shortener":           15,
+    "suspicious_tld":          20,
+    "suspicious_keywords":     10,
+    "subdomains_4_plus":       15,
+    "subdomains_3":             8,
+    "url_over_150_chars":      10,
+    "url_over_100_chars":       5,
+    "at_symbol":               20,
+    "hyphens_4_plus":          10,
+    "hyphens_2_plus":           3,
+    "non_standard_port":       10
+  },
+
+  "similarity": {
+    "threshold_exact":         95,
+    "threshold_suspicious":    75,
+    "threshold_mild":          55,
+    "score_suspicious":        20,
+    "score_mild":              10
+  },
+
+  "crisis": {
+    "domain_registered_after_crisis": 20,
+    "date_unknown":                   15,
+    "domain_references_crisis":       10
+  },
+
+  "org_info": {
+    "no_info_penalty":          5,
+    "legitimacy_score_high":   -10,
+    "legitimacy_score_medium":  -5,
+    "legitimacy_threshold_high": 6,
+    "legitimacy_threshold_medium": 3
+  },
+
+  "blacklist": {
+    "confirmed_blacklisted":   60
+  }
+}

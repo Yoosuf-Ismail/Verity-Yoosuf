@@ -1,29 +1,45 @@
+# app/__init__.py
+# Flask application factory.
+
 from flask import Flask
 from flask_cors import CORS
-from .config import Config
 
-def create_app():
+
+def create_app() -> Flask:
+    """
+    Creates and configures the Flask application.
+
+    Returns:
+        Configured Flask application instance.
+    """
     app = Flask(__name__)
-    app.config.from_object(Config)
 
+    # Load configuration from project root config.py
+    from config import DevelopmentConfig
+    app.config.from_object(DevelopmentConfig)
+
+    # Prevent debug mode from bypassing custom error handlers
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+
+    # Enable CORS so the frontend can call the API
     CORS(app)
 
-    from .services.database_service import init_firebase
+    # Connect to Firebase Firestore
+    from app.services.database_service import init_firebase
     init_firebase()
 
-    from .routes.scan_routes import scan_bp
-    from .routes.user_routes import user_bp
-    from .routes.report_routes import report_bp
-    from .routes.crisis_routes import crisis_bp
+    # Register clean JSON error handlers
+    from app.utils.error_handler import register_error_handlers
+    register_error_handlers(app)
 
-    app.register_blueprint(scan_bp, url_prefix='/api')
-    app.register_blueprint(user_bp, url_prefix='/api')
-    app.register_blueprint(report_bp, url_prefix='/api')
-    app.register_blueprint(crisis_bp, url_prefix='/api')
+    # Register all route blueprints
+    from app.routes import register_blueprints
+    register_blueprints(app)
 
-    @app.route('/health')
+    # Health check endpoint
+    @app.route("/health")
     def health():
         from flask import jsonify
-        return jsonify({'status': 'ok', 'project': 'VERITY'})
+        return jsonify({"status": "ok", "project": "VERITY"})
 
     return app

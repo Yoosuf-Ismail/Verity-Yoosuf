@@ -1,7 +1,7 @@
 import re
 from urllib.parse import urlparse
 
-# URL shorteners hide the real destination — suspicious in charity context
+# URL shorteners hide the real destination which are suspicious in charity context
 URL_SHORTENERS = [
     'bit.ly', 'tinyurl.com', 'goo.gl', 't.co', 'ow.ly',
     'short.link', 'buff.ly', 'rebrand.ly', 'tiny.cc', 'is.gd',
@@ -33,27 +33,23 @@ def analyze_url(url: str) -> dict:
         domain   = parsed.netloc.lower()
         full_url = url.lower()
 
-        # ── Check 1: Is the domain an IP address? ──
-        # Real charities NEVER use raw IP addresses
+        # Check 1: Is the domain an IP address?
         ip_pattern = r'\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b'
         if re.search(ip_pattern, domain):
             risk += 20
             flags.append('URL uses an IP address instead of a domain name — very suspicious')
 
-        # ── Check 2: Is it a URL shortener? ──
-        # Legitimate charities don't hide their URL behind shorteners
+        # Check 2: Is it a URL shortener
         if any(shortener in domain for shortener in URL_SHORTENERS):
             risk += 15
             flags.append('URL uses a shortener service — real destination is hidden')
 
-        # ── Check 3: Suspicious TLD? ──
+        # Check 3: Suspicious TLD?
         if any(domain.endswith(tld) for tld in SUSPICIOUS_TLDS):
             risk += 10
             flags.append('URL uses a suspicious top-level domain')
 
-        # ── Check 4: How many subdomains? ──
-        # Normal: example.com or www.example.com
-        # Scam:   verify.secure.donate.example.xyz
+        # Check 4: How many subdomains?
         domain_parts   = domain.split('.')
         num_subdomains = len(domain_parts) - 2
 
@@ -64,7 +60,7 @@ def analyze_url(url: str) -> dict:
             risk += 8
             flags.append(f'URL has {num_subdomains} subdomains — suspicious')
 
-        # ── Check 5: How long is the URL? ──
+        # Check 5: How long is the URL?
         url_length = len(url)
         if url_length > 150:
             risk += 10
@@ -73,14 +69,12 @@ def analyze_url(url: str) -> dict:
             risk += 5
             flags.append(f'URL is long ({url_length} characters)')
 
-        # ── Check 6: @ symbol in domain? ──
-        # e.g., http://real-bank.com@evil.com — looks safe, goes to evil
+        # Check 6: @ symbol in domain?
         if '@' in domain:
             risk += 20
             flags.append('URL contains @ symbol in domain — common phishing trick')
 
-        # ── Check 7: Too many hyphens? ──
-        # e.g., secure-donate-help-now-click-here.com
+        # Check 7: Too many hyphens?
         hyphen_count = domain.count('-')
         if hyphen_count >= 4:
             risk += 10
@@ -88,7 +82,7 @@ def analyze_url(url: str) -> dict:
         elif hyphen_count >= 2:
             risk += 3
 
-        # ── Check 8: Suspicious keywords in URL ──
+        # Check 8: Suspicious keywords in URL
         keywords_found = [kw for kw in SUSPICIOUS_URL_KEYWORDS if kw in full_url]
         if len(keywords_found) >= 4:
             risk += 8
@@ -96,8 +90,7 @@ def analyze_url(url: str) -> dict:
         elif len(keywords_found) >= 2:
             risk += 4
 
-        # ── Check 9: Non-standard port? ──
-        # Real sites use port 443. Odd ports = suspicious.
+        # Check 9: Non-standard port?
         if parsed.port and parsed.port not in (80, 443):
             risk += 10
             flags.append(f'URL uses non-standard port: {parsed.port}')

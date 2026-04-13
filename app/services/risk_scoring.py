@@ -1,69 +1,156 @@
-# app/services/risk_scoring.py — RISK SCORING ENGINE
-# Combines results from ALL analysis modules into a final risk score
-
+import json
+import os
 from datetime import datetime, timezone
 
-def calculate_risk_score(ssl: dict, domain: dict, crypto: dict, urgency: dict,
-                          url: dict = None, blacklist: dict = None) -> dict:
+from app.utils.logger import get_logger
 
-    ssl_score       = ssl.get('risk_contribution', 0)
-    domain_score    = domain.get('risk_contribution', 0)
-    crypto_score    = crypto.get('risk_contribution', 0)
-    urgency_score   = urgency.get('risk_contribution', 0)
-    url_score       = url.get('risk_contribution', 0) if url else 0
-    blacklist_score = blacklist.get('risk_contribution', 0) if blacklist else 0
+logger = get_logger(__name__)
 
-    raw_score   = ssl_score + domain_score + crypto_score + urgency_score + url_score + blacklist_score
-    final_score = min(100, max(0, raw_score))
+# Load scoring weights from external JSON file
 
-    # THRESHOLDS — calibrated for real world results
-    # SAFE:        0  - 19  (legitimate sites like google, redcross)
-    # SUSPICIOUS: 20 - 39  (borderline sites, some signals)
-    # HIGH RISK:  40+       (clear scam indicators)
-    if final_score >= 40:
-        verdict = 'HIGH RISK'
-    elif final_score >= 20:
-        verdict = 'SUSPICIOUS'
-    else:
-        verdict = 'SAFE'
+_WEIGHTS_PATH = os.path.join(
+    os.path.dirname(__file__), "..", "..", "scoring_weights.json"
+)
+_weights: dict = {}
 
-    # Determine confidence level
-    modules_with_data = sum([
-        ssl.get('has_ssl') is not None,
-        domain.get('domain_age_days') is not None,
-        True,  # crypto always runs
-        True,  # urgency always runs
-    ])
-    confidence = 'high' if modules_with_data >= 3 else 'low'
 
-    all_flags = (
-        ssl.get('flags', []) +
-        domain.get('flags', []) +
-        crypto.get('flags', []) +
-        urgency.get('flags', []) +
-        (url.get('flags', []) if url else []) +
-        (blacklist.get('flags', []) if blacklist else [])
+def _load_weights() -> dict:
+   # Loads scoring weights from scoring_weights.json.
+
+    global _weights
+    if _weights:
+        return _weights
+
+    try:
+        path = os.path.abspath(_WEIGHTS_PATH)
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                _weights = json.load(f)
+            logger.info("Scoring weights loaded from %s", path)
+        else:
+            logger.warning(
+                "scoring_weights.json not found at %s — using defaults", path
+            )
+            _weights = _default_weights()
+    except Exception as exc:
+        logger.error("Failed to load scoring_weights.json: %s — using defaults", exc)
+        _weights = _default_weights()
+
+    return _weights
+
+
+def _default_weights() -> dict:
+    # Returns safe hardcoded defaults matching scoring_weights.json
+    return {
+        "thresholds": {"high_risk": 40, "suspicious": 20},
+        "module_caps": {
+            "ssl": 25, "domain": 40, "crypto": 60,
+            "urgency": 30, "url": 30, "blacklist": 60,
+            "org_info": 10, "similarity": 20, "crisis": 20,
+        },
+    }
+
+
+def reload_weights() -> None:
+    # Clears the cached weights so they are reloaded from disk on next call.
+ 
+    global _weights
+    _weights = {}
+    logger.info("Scoring weights cache cleared — will reload on next scan")
+
+
+def get_thresholds() -> tuple[int, int]:
+   # Returns (high_risk_threshold, suspicious_threshold) from config.
+
+    w = _load_weights()
+    thresholds = w.get("thresholds", {})
+    return (
+        thresholds.get("high_risk", 40),
+        thresholds.get("suspicious", 20),
     )
 
-    messages = {
-        'HIGH RISK':  'This website shows multiple scam indicators. Do not donate.',
-        'SUSPICIOUS': 'This website has suspicious characteristics. Proceed with caution.',
-        'SAFE':       'No major red flags detected. Basic verification still recommended.'
+
+def calculate_risk_score(
+    ssl: dict,
+    domain: dict,
+    crypto: dict,
+    urgency: dict,
+    url: dict | None = None,
+    blacklist: dict | None = None,
+    org_info: dict | None = None,
+) -> dict:
+    # Aggregates module scores into a final clamped risk score (0-100).
+
+    threshold_high, threshold_suspicious = get_thresholds()
+
+    ssl_score       = ssl.get("risk_contribution", 0)
+    domain_score    = domain.get("risk_contribution", 0)
+    crypto_score    = crypto.get("risk_contribution", 0)
+    urgency_score   = urgency.get("risk_contribution", 0)
+    url_score       = url.get("risk_contribution", 0) if url else 0
+    blacklist_score = blacklist.get("risk_contribution", 0) if blacklist else 0
+    org_info_score  = org_info.get("risk_contribution", 0) if org_info else 0
+
+    raw_score   = (ssl_score + domain_score + crypto_score + urgency_score
+                   + url_score + blacklist_score + org_info_score)
+    final_score = min(100, max(0, raw_score))
+
+    logger.debug(
+        "Risk score breakdown — ssl:%d domain:%d crypto:%d urgency:%d "
+        "url:%d blacklist:%d org_info:%d → total:%d (thresholds: hr=%d susp=%d)",
+        ssl_score, domain_score, crypto_score, urgency_score,
+        url_score, blacklist_score, org_info_score, final_score,
+        threshold_high, threshold_suspicious,
+    )
+
+    # Verdict
+    if final_score >= threshold_high:
+        verdict = "HIGH RISK"
+    elif final_score >= threshold_suspicious:
+        verdict = "SUSPICIOUS"
+    else:
+        verdict = "SAFE"
+
+    # Confidence
+    modules_with_data = sum([
+        ssl.get("has_ssl") is not None,
+        domain.get("domain_age_days") is not None,
+        True,
+        True,
+    ])
+    confidence = "high" if modules_with_data >= 3 else "low"
+
+    # Aggregate all flags
+    all_flags: list[str] = (
+        ssl.get("flags", [])
+        + domain.get("flags", [])
+        + crypto.get("flags", [])
+        + urgency.get("flags", [])
+        + (url.get("flags", []) if url else [])
+        + (blacklist.get("flags", []) if blacklist else [])
+        + (org_info.get("flags", []) if org_info else [])
+    )
+
+    verdict_messages = {
+        "HIGH RISK":  "This website shows multiple scam indicators. Do not donate.",
+        "SUSPICIOUS": "This website has suspicious characteristics. Proceed with caution.",
+        "SAFE":       "No major red flags detected. Basic verification still recommended.",
     }
 
     return {
-        'score':           final_score,
-        'verdict':         verdict,
-        'verdict_message': messages[verdict],
-        'confidence':      confidence,
-        'flags':           all_flags,
-        'breakdown': {
-            'ssl':       ssl_score,
-            'domain':    domain_score,
-            'crypto':    crypto_score,
-            'urgency':   urgency_score,
-            'url':       url_score,
-            'blacklist': blacklist_score,
+        "score":           final_score,
+        "verdict":         verdict,
+        "verdict_message": verdict_messages[verdict],
+        "confidence":      confidence,
+        "flags":           all_flags,
+        "breakdown": {
+            "ssl":       ssl_score,
+            "domain":    domain_score,
+            "crypto":    crypto_score,
+            "urgency":   urgency_score,
+            "url":       url_score,
+            "blacklist": blacklist_score,
+            "org_info":  org_info_score,
         },
-        'timestamp': datetime.now(timezone.utc).isoformat()
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
