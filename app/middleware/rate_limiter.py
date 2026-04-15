@@ -10,24 +10,45 @@ logger = get_logger(__name__)
 
 _request_log: dict[str, deque] = defaultdict(deque)
 
-# Defaults
-DEFAULT_LIMIT: int  = 60    # Maximum requests
-DEFAULT_WINDOW: int = 3600  # Per this many seconds (1 hour)
+DEFAULT_LIMIT: int  = 60
+DEFAULT_WINDOW: int = 3600
+
+
+def _resolve_rate_limit_identity() -> str:
+    """
+    Resolves the caller identity for rate limiting.
+
+    Priority order:
+    1. JWT token user_id — cannot be spoofed via the request body
+    2. request.remote_addr — fallback for unauthenticated requests
+    3. "unknown" — last resort
+
+    The old approach read user_id from the request body, which allowed any
+    client to claim any identity and thus exhaust or bypass another user's bucket.
+    """
+    try:
+        from app.routes.auth_routes import _get_token_from_request, _decode_token
+        token = _get_token_from_request()
+        if token:
+            payload = _decode_token(token)
+            if payload and payload.get("user_id"):
+                return payload["user_id"]
+    except Exception:
+        pass
+    return request.remote_addr or "unknown"
+
 
 def rate_limit(limit: int = DEFAULT_LIMIT, window: int = DEFAULT_WINDOW) -> Callable:
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         def wrapper(*args, **kwargs):
-            # Determine caller identity — prefer user_id over IP
-            body    = request.get_json(silent=True) or {}
-            user_id = body.get("user_id") or request.remote_addr or "unknown"
+            user_id = _resolve_rate_limit_identity()
             key     = f"{func.__name__}:{user_id}"
 
             now          = time.time()
             window_start = now - window
             queue        = _request_log[key]
 
-            # Evict timestamps outside the current window
             while queue and queue[0] < window_start:
                 queue.popleft()
 
@@ -35,7 +56,7 @@ def rate_limit(limit: int = DEFAULT_LIMIT, window: int = DEFAULT_WINDOW) -> Call
                 oldest      = queue[0]
                 retry_after = int(window - (now - oldest)) + 1
                 logger.warning(
-                    "Rate limit exceeded for key=%s (%d/%d requests in %ds window)",
+                    "Rate limit exceeded for key=%s (%d/%d in %ds window)",
                     key, len(queue), limit, window,
                 )
                 response = jsonify({
@@ -49,12 +70,8 @@ def rate_limit(limit: int = DEFAULT_LIMIT, window: int = DEFAULT_WINDOW) -> Call
                 response.headers["Retry-After"] = str(retry_after)
                 return response
 
-            # Record this request and proceed
             queue.append(now)
-            logger.debug(
-                "Rate limit check passed for key=%s (%d/%d)",
-                key, len(queue), limit,
-            )
+            logger.debug("Rate limit ok for key=%s (%d/%d)", key, len(queue), limit)
             return func(*args, **kwargs)
 
         return wrapper

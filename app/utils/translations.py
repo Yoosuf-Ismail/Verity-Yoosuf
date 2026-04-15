@@ -1,59 +1,76 @@
 """
-Translations for scan result messages.
-Supports: en (English), si (Sinhala)
+Translation architecture
+========================
+The backend emits STABLE CODES only — no translated sentences.
+All human-readable text lives in frontend JSON files (e.g. en.json, si.json).
+
+Backend sends:
+    verdict_code          → e.g. "HIGH_RISK"
+    charity_context_code  → e.g. "alternative"
+    flag_codes            → e.g. ["new_ssl_cert", "payment_pressure"]
+    flag_details          → e.g. {"new_ssl_cert": {"cert_age_days": 5}}
+    disclaimer_code       → e.g. "standard"
+    human_summary_code    → e.g. "high_risk"
+    human_summary_params  → e.g. {"count": 3, "score": 82}
+
+Frontend reads the code, looks up its translation file, interpolates params.
+Adding a new language = add a new frontend JSON file only. Backend unchanged.
 """
 
-_TRANSLATIONS: dict[str, dict] = {
 
-    "en": {
-        "verdict": {
-            "HIGH RISK":   "This website shows multiple scam indicators. Do not donate.",
-            "SUSPICIOUS":  "This website has suspicious characteristics. Proceed with caution.",
-            "SAFE":        "No major red flags detected. Basic verification still recommended.",
-        },
-        "charity_context": {
-            "verified":    "This is a verified charity in our database.",
-            "alternative": "This site appears risky. Consider these verified alternatives:",
-            "suggestion":  "We suggest checking these verified charities instead:",
-        },
-        "disclaimer": (
-            "Verity provides risk-based guidance only. Results are not legal or financial "
-            "advice, and do not constitute official accreditation of any charity. "
-            "Always verify independently before donating."
-        ),
-    },
+# ---------------------------------------------------------------------------
+# Stable verdict codes
+# ---------------------------------------------------------------------------
 
-    "si": {
-        "verdict": {
-            "HIGH RISK":   "මෙම වෙබ් අඩවිය වංචා ලකුණු කිහිපයක් පෙන්වයි. පරිත්‍යාග නොකරන්න.",
-            "SUSPICIOUS":  "මෙම වෙබ් අඩවිය සැකසහිත ලක්ෂණ ඇත. ප්‍රවේශමෙන් ඉදිරියට යන්න.",
-            "SAFE":        "ප්‍රධාන අනතුරු ලකුණු හමු නොවීය. මූලික සත්‍යාපනය නිර්දේශ කෙරේ.",
-        },
-        "charity_context": {
-            "verified":    "මෙය අපගේ දත්ත ගබඩාවේ සත්‍යාපිත පුණ්‍යායතනයකි.",
-            "alternative": "මෙම අඩවිය අවදානම් ලෙස පෙනේ. මෙම සත්‍යාපිත විකල්ප සලකා බලන්න:",
-            "suggestion":  "ඒ වෙනුවට මෙම සත්‍යාපිත පුණ්‍යායතන පරීක්ෂා කිරීමට අපි යෝජනා කරමු:",
-        },
-        "disclaimer": (
-            "Verity අවදානම් මත පදනම් වූ මඟ පෙන්වීමක් පමණක් සපයයි. "
-            "ප්‍රතිඵල නීතිමය හෝ මූල්‍ය උපදෙස් නොවේ. "
-            "පරිත්‍යාග කිරීමට පෙර සෑම විටම ස්වාධීනව සත්‍යාපනය කරන්න."
-        ),
-    },
-}
-
-SUPPORTED_LANGUAGES = list(_TRANSLATIONS.keys())  # ["en", "si"]
+class VerdictCode:
+    HIGH_RISK  = "HIGH_RISK"
+    SUSPICIOUS = "SUSPICIOUS"
+    SAFE       = "SAFE"
 
 
-def get_translations(lang: str) -> dict:
-    """
-    Returns the translation dictionary for the given language code.
-    Falls back to English if the requested language is not supported.
+# ---------------------------------------------------------------------------
+# Stable charity context codes
+# ---------------------------------------------------------------------------
 
-    Args:
-        lang: 'en' or 'si'
+class CharityContextCode:
+    VERIFIED    = "verified"
+    ALTERNATIVE = "alternative"
+    SUGGESTION  = "suggestion"
+    NONE        = "none"
 
-    Returns:
-        Translation dict with keys: verdict, charity_context, disclaimer
-    """
-    return _TRANSLATIONS.get(lang, _TRANSLATIONS["en"])
+
+# ---------------------------------------------------------------------------
+# Stable human summary codes
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Stable human summary codes
+# ---------------------------------------------------------------------------
+
+class SummaryCode:
+    VERIFIED        = "verified"
+    SAFE_CLEAN      = "safe_clean"
+    SAFE_INCOMPLETE = "safe_incomplete"
+    SAFE_MINOR      = "safe_minor"
+    SUSPICIOUS      = "suspicious"   # params: {count}
+    HIGH_RISK       = "high_risk"    # params: {count, score}
+
+# ---------------------------------------------------------------------------
+# Stable disclaimer codes
+# ---------------------------------------------------------------------------
+
+class DisclaimerCode:
+    STANDARD = "standard"
+    PARTIAL  = "partial"        # params: {modules} — appended when modules failed
+
+
+# ---------------------------------------------------------------------------
+# Supported language codes — used for request validation only.
+# No translated strings live here.
+# ---------------------------------------------------------------------------
+
+SUPPORTED_LANGUAGES = ["en", "si"]
+
+
+def is_supported_language(lang: str) -> bool:
+    return lang in SUPPORTED_LANGUAGES

@@ -26,8 +26,9 @@ def init_firebase() -> None:
             cred = credentials.Certificate(cred_path)
             firebase_admin.initialize_app(cred)
         _db = fb_firestore.client()
-        project_id = firebase_admin.get_app().project_id
-        logger.info("Firebase connected — project: %s", project_id)
+        if os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+            project_id = firebase_admin.get_app().project_id
+            logger.info("Firebase connected — project: %s", project_id)
     except Exception as exc:
         logger.error("Firebase initialisation failed: %s", exc)
         _db = None
@@ -38,17 +39,17 @@ def get_db() -> firestore.Client | None:
 
 
 def _snap(ref) -> DocumentSnapshot:
-    """
-    Wraps DocumentReference.get() with typing.cast to resolve the
-    Pylance error: 'DocumentSnapshot | Awaitable[DocumentSnapshot]
-    is not assignable to DocumentSnapshot'.
-
-    The google-cloud-firestore stubs declare .get() as returning a union
-    of sync and async types. We always use the sync client, so the runtime
-    result is always a plain DocumentSnapshot. cast() informs Pylance of
-    this without any runtime cost.
-    """
     return cast(DocumentSnapshot, ref.get())
+
+
+def _normalise_verdict(verdict: str) -> str:
+    """
+    Returns the canonical underscore form of a verdict string.
+    Handles legacy Firestore docs that stored 'HIGH RISK' (with space)
+    alongside new docs that store 'HIGH_RISK' (with underscore).
+    Applied wherever verdict values are read and compared.
+    """
+    return verdict.replace(" ", "_").upper() if verdict else ""
 
 
 def _format_charity_for_response(charity: dict) -> dict:
@@ -61,19 +62,25 @@ def _format_charity_for_response(charity: dict) -> dict:
     }
 
 
-# ── Scan Results ───────────────────────────────────────────────────────────
+# ── Scan Results ──────────────────────────────────────────────────────────────
 
-def save_scan_result(scan_data: dict) -> str:
+def save_scan_result(scan_data: dict) -> str | None:
+    """
+    Saves a scan result document to Firestore.
+    Returns the document ID on success, or None on failure.
+    Callers should treat None as a save failure and handle it explicitly.
+    """
     if not _db:
-        return "offline-mode"
+        logger.warning("save_scan_result: database not connected")
+        return None
     try:
         _ts, doc_ref = _db.collection("scan_results").add(scan_data)
         scan_id: str = doc_ref.id
-        logger.debug("save_scan_result: saved with id=%s", scan_id)
+        logger.debug("save_scan_result: saved id=%s", scan_id)
         return scan_id
     except Exception as exc:
         logger.error("save_scan_result error: %s", exc)
-        return f"error-{exc}"
+        return None
 
 
 def get_user_scan_history(user_id: str) -> list:
@@ -92,19 +99,41 @@ def get_user_scan_history(user_id: str) -> list:
         return []
 
 
-# ── Community Reports ──────────────────────────────────────────────────────
-
-def save_report(report_data: dict) -> str:
+def get_user_scan_stats(user_id: str) -> dict:
+    """Returns per-user scan counts broken down by normalised verdict."""
     if not _db:
-        return "offline-mode"
+        return {"total_scans": 0, "high_risk": 0, "suspicious": 0, "safe": 0}
+    try:
+        docs  = list(
+            _db.collection("scan_results")
+            .where(filter=FieldFilter("user_id", "==", user_id))
+            .stream()
+        )
+        scans = [doc.to_dict() or {} for doc in docs]
+        return {
+            "total_scans": len(scans),
+            "high_risk":   sum(1 for s in scans if _normalise_verdict(s.get("verdict", "")) == "HIGH_RISK"),
+            "suspicious":  sum(1 for s in scans if _normalise_verdict(s.get("verdict", "")) == "SUSPICIOUS"),
+            "safe":        sum(1 for s in scans if _normalise_verdict(s.get("verdict", "")) == "SAFE"),
+        }
+    except Exception as exc:
+        logger.error("get_user_scan_stats error: %s", exc)
+        return {"total_scans": 0, "high_risk": 0, "suspicious": 0, "safe": 0}
+
+
+# ── Community Reports ─────────────────────────────────────────────────────────
+
+def save_report(report_data: dict) -> str | None:
+    if not _db:
+        return None
     try:
         _ts, doc_ref = _db.collection("community_reports").add(report_data)
         report_id: str = doc_ref.id
-        logger.info("save_report: saved id=%s url=%s", report_id, report_data.get("url", ""))
+        logger.info("save_report: id=%s url=%s", report_id, report_data.get("url", ""))
         return report_id
     except Exception as exc:
         logger.error("save_report error: %s", exc)
-        return f"error-{exc}"
+        return None
 
 
 def get_all_reports() -> list:
@@ -135,7 +164,7 @@ def get_reports_by_crisis(crisis_name: str) -> list:
         return []
 
 
-# ── Crisis Events ──────────────────────────────────────────────────────────
+# ── Crisis Events ─────────────────────────────────────────────────────────────
 
 def get_active_crisis_events() -> list:
     if not _db:
@@ -173,7 +202,7 @@ def increment_crisis_scam_count(crisis_id: str) -> None:
         logger.error("increment_crisis_scam_count error: %s", exc)
 
 
-# ── Charities ──────────────────────────────────────────────────────────────
+# ── Charities ─────────────────────────────────────────────────────────────────
 
 def get_verified_charities() -> list:
     if not _db:
@@ -206,7 +235,6 @@ def get_charities_for_crisis(crisis_id: str) -> list:
             for doc in links
             if (doc.to_dict() or {}).get("charity_id")
         ]
-
         if not charity_ids:
             logger.debug("No charity links for crisis_id=%s — using verified list", crisis_id)
             return get_verified_charities()
@@ -220,7 +248,6 @@ def get_charities_for_crisis(crisis_id: str) -> list:
                 )
         logger.debug("Fetched %d charities for crisis_id=%s", len(charities), crisis_id)
         return charities
-
     except Exception as exc:
         logger.error("get_charities_for_crisis error: %s", exc)
         return get_verified_charities()
@@ -231,7 +258,7 @@ def check_if_verified_charity(domain: str) -> dict | None:
         return None
     clean_domain = domain.lower().replace("www.", "").strip()
     try:
-        docs = _db.collection("charities").where(
+        docs    = _db.collection("charities").where(
             filter=FieldFilter("domain", "==", clean_domain)
         ).stream()
         results = list(docs)
@@ -258,7 +285,7 @@ def get_charity_phones(charity_id: str) -> list:
         return []
 
 
-# ── Countries ──────────────────────────────────────────────────────────────
+# ── Countries ─────────────────────────────────────────────────────────────────
 
 def get_all_countries() -> list:
     if not _db:
@@ -284,7 +311,7 @@ def get_country(country_id: str) -> dict:
         return {}
 
 
-# ── Scam Wallets ───────────────────────────────────────────────────────────
+# ── Scam Wallets ──────────────────────────────────────────────────────────────
 
 def get_known_scam_wallets() -> list:
     if not _db:
@@ -308,24 +335,25 @@ def get_known_scam_wallet_docs() -> list:
         return []
 
 
-# ── User Accounts ──────────────────────────────────────────────────────────
+# ── User Accounts ─────────────────────────────────────────────────────────────
 
-def create_user(user_data: dict) -> str:
+def create_user(user_data: dict) -> str | None:
+    """Returns the new document ID, or None on failure."""
     if not _db:
-        return "offline-mode"
+        return None
     try:
         _ts, doc_ref = _db.collection("user_accounts").add(user_data)
         return doc_ref.id
     except Exception as exc:
         logger.error("create_user error: %s", exc)
-        return f"error-{exc}"
+        return None
 
 
 def get_user_by_username(username: str) -> dict | None:
     if not _db:
         return None
     try:
-        docs = _db.collection("user_accounts").where(
+        docs    = _db.collection("user_accounts").where(
             filter=FieldFilter("username", "==", username)
         ).stream()
         results = list(docs)
@@ -350,30 +378,67 @@ def get_user_by_id(user_id: str) -> dict | None:
         return None
 
 
-def update_user(user_id: str, update_data: dict) -> None:
+def update_user(user_id: str, update_data: dict) -> bool:
+    """
+    Updates a user account document.
+    Returns True on success, False on any failure.
+    Callers must check the return value and respond accordingly.
+    """
     if not _db:
-        return
+        logger.warning("update_user: database not connected")
+        return False
     try:
         _db.collection("user_accounts").document(user_id).update(update_data)
         logger.debug("User account updated: user_id=%s", user_id)
+        return True
     except Exception as exc:
-        logger.error("update_user error: %s", exc)
+        logger.error("update_user error for user_id=%s: %s", user_id, exc)
+        return False
 
+def promote_user_to_admin(user_id: str) -> bool:
+    return update_user(user_id, {"role": "admin"})
 
-# ── Feedback ───────────────────────────────────────────────────────────────
-
-def save_feedback(feedback_data: dict) -> str:
+def update_username_in_scans(user_id: str, new_username: str) -> int:
+    """
+    Cascades a username change to all scan_results owned by this user.
+    Returns the number of documents updated.
+    """
     if not _db:
-        return "offline-mode"
+        return 0
+    try:
+        docs = list(
+            _db.collection("scan_results")
+            .where(filter=FieldFilter("user_id", "==", user_id))
+            .stream()
+        )
+        batch = _db.batch()
+        for doc in docs:
+            batch.update(doc.reference, {"username": new_username})
+        batch.commit()
+        logger.info(
+            "Cascaded username update to %d scan_results for user_id=%s",
+            len(docs), user_id,
+        )
+        return len(docs)
+    except Exception as exc:
+        logger.error("update_username_in_scans error for user_id=%s: %s", user_id, exc)
+        return 0
+
+
+# ── Feedback ──────────────────────────────────────────────────────────────────
+
+def save_feedback(feedback_data: dict) -> str | None:
+    if not _db:
+        return None
     try:
         _ts, doc_ref = _db.collection("scan_feedback").add(feedback_data)
         return doc_ref.id
     except Exception as exc:
         logger.error("save_feedback error: %s", exc)
-        return f"error-{exc}"
+        return None
 
 
-# ── Analytics ──────────────────────────────────────────────────────────────
+# ── Analytics ─────────────────────────────────────────────────────────────────
 
 def get_platform_stats() -> dict:
     empty = {"total_scans": 0, "high_risk": 0, "suspicious": 0, "safe": 0, "top_flagged_domains": []}
@@ -381,13 +446,15 @@ def get_platform_stats() -> dict:
         return empty
     try:
         scans = [doc.to_dict() or {} for doc in _db.collection("scan_results").stream()]
-        high_risk  = sum(1 for s in scans if s.get("verdict") == "HIGH RISK")
-        suspicious = sum(1 for s in scans if s.get("verdict") == "SUSPICIOUS")
-        safe       = sum(1 for s in scans if s.get("verdict") == "SAFE")
+        # _normalise_verdict handles both 'HIGH RISK' (legacy) and 'HIGH_RISK' (current)
+        high_risk  = sum(1 for s in scans if _normalise_verdict(s.get("verdict", "")) == "HIGH_RISK")
+        suspicious = sum(1 for s in scans if _normalise_verdict(s.get("verdict", "")) == "SUSPICIOUS")
+        safe       = sum(1 for s in scans if _normalise_verdict(s.get("verdict", "")) == "SAFE")
         from collections import Counter
         flagged_domains = [
             s.get("domain", "") for s in scans
-            if s.get("verdict") in ("HIGH RISK", "SUSPICIOUS") and s.get("domain")
+            if _normalise_verdict(s.get("verdict", "")) in ("HIGH_RISK", "SUSPICIOUS")
+            and s.get("domain")
         ]
         top_flagged = [
             {"domain": d, "count": c}

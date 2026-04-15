@@ -1,117 +1,172 @@
 import re
 from urllib.parse import urlparse
 
-# URL shorteners hide the real destination which are suspicious in charity context
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
 URL_SHORTENERS = [
-    'bit.ly', 'tinyurl.com', 'goo.gl', 't.co', 'ow.ly',
-    'short.link', 'buff.ly', 'rebrand.ly', 'tiny.cc', 'is.gd',
-    'cutt.ly', 'shorturl.at', 'tiny.one', 'rb.gy'
+    'bit.ly', 'tinyurl.com', 't.co', 'goo.gl', 'ow.ly',
+    'short.link', 'rb.gy', 'cutt.ly', 'buff.ly', 'rebrand.ly',
+    'tiny.cc', 'is.gd', 'tiny.one', 'shorturl.at',
 ]
 
-# Suspicious free/cheap TLDs commonly used for scam sites
 SUSPICIOUS_TLDS = [
-    '.xyz', '.tk', '.ml', '.ga', '.cf', '.gq',
-    '.top', '.work', '.click', '.loan', '.win',
+    '.cyou', '.xyz', '.top', '.click', '.loan', '.win', '.gq',
+    '.ml', '.cf', '.ga', '.tk', '.buzz', '.monster', '.cfd',
+    '.sbs', '.beauty', '.hair', '.makeup', '.skin',
     '.download', '.racing', '.review', '.science',
-    '.party', '.date', '.trade', '.accountant'
+    '.party', '.date', '.trade', '.accountant',
 ]
 
-# Keywords scammers put in URLs to seem legitimate or urgent
-SUSPICIOUS_URL_KEYWORDS = [
-    'secure', 'login', 'verify', 'account', 'update', 'confirm',
-    'donate', 'charity', 'help', 'urgent', 'emergency', 'free',
+SUSPICIOUS_KEYWORDS = [
+    'urgent', 'emergency', 'donate-now', 'relief-fund', 'crisis-fund',
+    'help-now', 'notice', 'verify', 'secure', 'update', 'confirm',
+    'suspended', 'blocked', 'alert', 'donate', 'charity', 'free',
     'winner', 'prize', 'claim', 'bitcoin', 'crypto', 'wallet',
-    'paypal', 'bank', 'transfer', 'fund', 'relief'
+    'paypal', 'bank', 'transfer', 'fund', 'relief',
 ]
 
-def analyze_url(url: str) -> dict:
-    risk  = 0
-    flags = []
+# Only letters, digits, hyphens, dots — rejects $, spaces, ! etc.
+_VALID_HOSTNAME_RE = re.compile(r'^[a-zA-Z0-9.\-]+$')
+_VALID_DOMAIN_RE   = re.compile(r'^[a-zA-Z0-9\-]+(\.[a-zA-Z0-9\-]+)+$')
+
+
+def _get_url_weights() -> dict:
+    try:
+        from app.services.risk_scoring import _load_weights
+        return _load_weights().get("url", {})
+    except Exception:
+        return {}
+
+
+def _get_url_cap() -> int:
+    try:
+        from app.services.risk_scoring import _load_weights
+        return _load_weights().get("module_caps", {}).get("url", 30)
+    except Exception:
+        return 30
+
+
+def validate_url(url: str) -> dict:
+    if not url or not isinstance(url, str):
+        return {'valid': False, 'domain': None, 'url': None,
+                'error': 'A URL is required'}
+
+    url = url.strip()
+    if not url.startswith(('http://', 'https://')):
+        url = 'https://' + url
 
     try:
         parsed   = urlparse(url)
-        domain   = parsed.netloc.lower()
-        full_url = url.lower()
+        hostname = parsed.hostname or ""
 
-        # Check 1: Is the domain an IP address?
-        ip_pattern = r'\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b'
-        if re.search(ip_pattern, domain):
-            risk += 20
+        # Reject hostnames with special characters like $, spaces, !
+        if not hostname or not _VALID_HOSTNAME_RE.match(hostname):
+            return {'valid': False, 'domain': None, 'url': None,
+                    'error': f'{hostname or url!r} is not a valid web address. Please enter a URL like https://example.com'}
+
+        # Reject bare words with no dot (e.g. "notaurl")
+        if '.' not in hostname:
+            return {'valid': False, 'domain': None, 'url': None,
+                    'error': f'{hostname!r} does not look like a valid domain. A URL needs at least one dot, e.g. example.com'}
+
+        if not _VALID_DOMAIN_RE.match(hostname):
+            return {'valid': False, 'domain': None, 'url': None,
+                    'error': f'{hostname!r} is not a valid domain name'}
+
+        domain = parsed.netloc
+        w      = _get_url_weights()
+        CAP    = _get_url_cap()
+
+        SCORE_IP_ADDRESS   = w.get("ip_address",          20)
+        SCORE_SHORTENER    = w.get("url_shortener",        15)
+        SCORE_SUSP_TLD     = w.get("suspicious_tld",       20)
+        SCORE_KEYWORDS     = w.get("suspicious_keywords",  10)
+        SCORE_SUBDOMAINS_4 = w.get("subdomains_4_plus",    15)
+        SCORE_SUBDOMAINS_3 = w.get("subdomains_3",          8)
+        SCORE_URL_150      = w.get("url_over_150_chars",   10)
+        SCORE_URL_100      = w.get("url_over_100_chars",    5)
+        SCORE_AT_SYMBOL    = w.get("at_symbol",            20)
+        SCORE_HYPHENS_4    = w.get("hyphens_4_plus",       10)
+        SCORE_HYPHENS_2    = w.get("hyphens_2_plus",        3)
+        SCORE_PORT         = w.get("non_standard_port",    10)
+
+        risk         = 0
+        flags        = []
+        url_lower    = url.lower()
+        domain_lower = domain.lower()
+
+        uses_ip = bool(re.match(r'\d+\.\d+\.\d+\.\d+', hostname))
+        if uses_ip:
+            risk += SCORE_IP_ADDRESS
             flags.append('URL uses an IP address instead of a domain name — very suspicious')
 
-        # Check 2: Is it a URL shortener
-        if any(shortener in domain for shortener in URL_SHORTENERS):
-            risk += 15
-            flags.append('URL uses a shortener service — real destination is hidden')
+        uses_shortener = any(s in domain_lower for s in URL_SHORTENERS)
+        if uses_shortener:
+            risk += SCORE_SHORTENER
+            flags.append('URL shortener detected — real destination is hidden')
 
-        # Check 3: Suspicious TLD?
-        if any(domain.endswith(tld) for tld in SUSPICIOUS_TLDS):
-            risk += 10
-            flags.append('URL uses a suspicious top-level domain')
+        suspicious_tld = any(domain_lower.endswith(tld) for tld in SUSPICIOUS_TLDS)
+        if suspicious_tld:
+            risk += SCORE_SUSP_TLD
+            flags.append(f'Suspicious domain extension detected: .{domain_lower.split(".")[-1]}')
 
-        # Check 4: How many subdomains?
-        domain_parts   = domain.split('.')
-        num_subdomains = len(domain_parts) - 2
+        subdomain_count = len(domain_lower.split('.')) - 2
+        if subdomain_count >= 4:
+            risk += SCORE_SUBDOMAINS_4
+            flags.append(f'URL has {subdomain_count} subdomains — extremely unusual')
+        elif subdomain_count >= 3:
+            risk += SCORE_SUBDOMAINS_3
+            flags.append(f'URL has {subdomain_count} subdomains — suspicious')
 
-        if num_subdomains >= 4:
-            risk += 15
-            flags.append(f'URL has {num_subdomains} subdomains — extremely unusual')
-        elif num_subdomains >= 3:
-            risk += 8
-            flags.append(f'URL has {num_subdomains} subdomains — suspicious')
-
-        # Check 5: How long is the URL?
         url_length = len(url)
         if url_length > 150:
-            risk += 10
-            flags.append(f'URL is very long ({url_length} characters) — unusual for legitimate sites')
+            risk += SCORE_URL_150
+            flags.append(f'URL is very long ({url_length} characters)')
         elif url_length > 100:
-            risk += 5
+            risk += SCORE_URL_100
             flags.append(f'URL is long ({url_length} characters)')
 
-        # Check 6: @ symbol in domain?
         if '@' in domain:
-            risk += 20
+            risk += SCORE_AT_SYMBOL
             flags.append('URL contains @ symbol in domain — common phishing trick')
 
-        # Check 7: Too many hyphens?
-        hyphen_count = domain.count('-')
+        hyphen_count = domain_lower.count('-')
         if hyphen_count >= 4:
-            risk += 10
+            risk += SCORE_HYPHENS_4
             flags.append(f'Domain has {hyphen_count} hyphens — suspicious pattern')
         elif hyphen_count >= 2:
-            risk += 3
+            risk += SCORE_HYPHENS_2
 
-        # Check 8: Suspicious keywords in URL
-        keywords_found = [kw for kw in SUSPICIOUS_URL_KEYWORDS if kw in full_url]
-        if len(keywords_found) >= 4:
-            risk += 8
-            flags.append(f'URL contains {len(keywords_found)} suspicious keywords: {", ".join(keywords_found[:5])}')
-        elif len(keywords_found) >= 2:
-            risk += 4
+        found_keywords = [kw for kw in SUSPICIOUS_KEYWORDS if kw in url_lower]
+        if len(found_keywords) >= 4:
+            risk += SCORE_KEYWORDS
+            flags.append(f'URL contains {len(found_keywords)} suspicious keywords: {", ".join(found_keywords[:5])}')
+        elif len(found_keywords) >= 2:
+            risk += SCORE_KEYWORDS // 2
 
-        # Check 9: Non-standard port?
         if parsed.port and parsed.port not in (80, 443):
-            risk += 10
+            risk += SCORE_PORT
             flags.append(f'URL uses non-standard port: {parsed.port}')
 
-        risk = min(20, risk)
-
         return {
-            'url_length': len(url),
-            'subdomain_count': max(0, num_subdomains),
-            'hyphen_count': hyphen_count,
-            'uses_ip': bool(re.search(ip_pattern, domain)),
-            'uses_shortener': any(s in domain for s in URL_SHORTENERS),
-            'suspicious_tld': any(domain.endswith(t) for t in SUSPICIOUS_TLDS),
-            'suspicious_keywords': keywords_found,
-            'risk_contribution': risk,
-            'flags': flags
+            'valid':               True,
+            'domain':              domain,
+            'url':                 url,
+            'error':               None,
+            'risk_contribution':   min(CAP, risk),
+            'flags':               flags,
+            'suspicious_tld':      suspicious_tld,
+            'uses_shortener':      uses_shortener,
+            'uses_ip':             uses_ip,
+            'hyphen_count':        hyphen_count,
+            'subdomain_count':     max(0, subdomain_count),
+            'suspicious_keywords': found_keywords,
+            'url_length':          url_length,
         }
 
-    except Exception as e:
-        return {
-            'risk_contribution': 0,
-            'flags': [],
-            'error': str(e)
-        }
+    except Exception as exc:
+        logger.error("validate_url error for %s: %s", url, exc)
+        return {'valid': False, 'domain': None, 'url': None,
+                'error': f'Could not parse URL: {exc}'}

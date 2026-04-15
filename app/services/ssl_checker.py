@@ -1,6 +1,7 @@
 import socket
 import ssl
 from datetime import datetime, timezone
+from typing import Any
 
 from app.utils.logger import get_logger
 
@@ -15,23 +16,29 @@ def _get_ssl_weights() -> dict:
         return {}
 
 
+def _parse_date(date_val: Any) -> datetime | None:
+    # cert.get() returns str | tuple | None depending on the field.
+    # strptime only accepts str, so we extract the string first.
+    if date_val is None:
+        return None
+    if isinstance(date_val, tuple):
+        # Some pyOpenSSL builds return a tuple of strings — take the first element.
+        date_str = str(date_val[0]) if date_val else None
+    else:
+        date_str = str(date_val)
+    if not date_str:
+        return None
+    try:
+        return datetime.strptime(date_str, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
 def check_ssl(domain: str) -> dict:
     """
     Checks SSL certificate validity, age, issuer, and domain match.
-
-    Cert age scoring philosophy:
-    - Missing/invalid cert          → 25 pts  genuine red flag
-    - Cert under 7 days old         → 15 pts  genuinely suspicious (brand new site)
-    - Cert 7-30 days old            →  5 pts  worth noting, not alarming
-    - Cert 30+ days old             →  0 pts  normal renewal cycle, no flag
-    - Cert expires within 14 days   → 10 pts  poor maintenance signal
-    - Free issuer (Let's Encrypt)   →  0 pts  used by millions of legitimate orgs
-    - Domain mismatch               → 20 pts  genuine red flag
-
-    Rationale: Major charities renew certs every 90 days via automation.
-    The previous threshold of 30 days caused false positives on legitimate
-    sites like savethechildren.org. Only certs under 7 days old are
-    genuinely suspicious — scam sites spin up right before a crisis appeal.
+    Scoring thresholds are read from scoring_weights.json so they can
+    be tuned without code changes.
     """
     w = _get_ssl_weights()
 
@@ -56,24 +63,22 @@ def check_ssl(domain: str) -> dict:
             socket.create_connection((clean_domain, 443), timeout=10),
             server_hostname=clean_domain,
         )
-        cert = raw_conn.getpeercert()
+        cert: dict[str, Any] = raw_conn.getpeercert() or {}
         raw_conn.close()
 
     except ssl.SSLCertVerificationError:
         return {
             "has_ssl":           False,
             "risk_contribution": min(CAP, SCORE_NO_CERT),
-            "flags": [
-                "SSL certificate is invalid or could not be verified — "
-                "this is a significant security risk"
-            ],
+            "flags":             ["SSL certificate is invalid or could not be verified"],
         }
-    except (socket.timeout, ConnectionRefusedError, OSError) as exc:
+    except (socket.timeout, ConnectionRefusedError, OSError):
+        # Expected for fake or unreachable domains — not a user-facing error
         return {
             "has_ssl":           None,
             "risk_contribution": 0,
             "flags":             [],
-            "error":             str(exc),
+            "error":             "SSL check skipped — domain could not be reached",
         }
     except Exception as exc:
         return {
@@ -86,75 +91,59 @@ def check_ssl(domain: str) -> dict:
     flags: list[str] = []
     risk:  int       = 0
 
-    # ── Issuer ──────────────────────────────────────────────────────────────
-    issuer_dict = {k: v for tup in cert.get("issuer", []) for k, v in tup}
-    issuer      = issuer_dict.get("organizationName", "Unknown")
+    # Issuer — cert["issuer"] is a tuple of tuples e.g. (("organizationName", "DigiCert"),)
+    issuer = "Unknown"
+    for tup in cert.get("issuer", []):
+        if isinstance(tup, (list, tuple)) and len(tup) == 2 and tup[0] == "organizationName":
+            issuer = str(tup[1])
+            break
 
-    # ── Certificate age ─────────────────────────────────────────────────────
-    not_before_str = cert.get("notBefore", "")
-    cert_age_days  = None
+    # Certificate age
+    cert_age_days: int | None = None
+    not_before = _parse_date(cert.get("notBefore"))
+    if not_before is not None:
+        cert_age_days = (datetime.now(timezone.utc) - not_before).days
+        if cert_age_days < 7:
+            risk += SCORE_UNDER_7_DAYS
+            flags.append(f"SSL certificate issued only {cert_age_days} days ago — this site was set up very recently")
+        elif cert_age_days < 30:
+            risk += SCORE_UNDER_30_DAYS
+            flags.append(f"SSL certificate is {cert_age_days} days old — site was set up or renewed recently")
+        # 30+ days: no flag — normal renewal cycle
 
-    if not_before_str:
-        try:
-            not_before = datetime.strptime(
-                not_before_str, "%b %d %H:%M:%S %Y %Z"
-            ).replace(tzinfo=timezone.utc)
-            cert_age_days = (datetime.now(timezone.utc) - not_before).days
+    # Certificate expiry
+    days_until_expiry: int | None = None
+    not_after = _parse_date(cert.get("notAfter"))
+    if not_after is not None:
+        days_until_expiry = (not_after - datetime.now(timezone.utc)).days
+        if days_until_expiry < 14:
+            risk += SCORE_EXPIRY_14_DAYS
+            flags.append(f"SSL certificate expires in {days_until_expiry} days")
 
-            if cert_age_days < 7:
-                risk += SCORE_UNDER_7_DAYS
-                flags.append(
-                    f"SSL certificate issued only {cert_age_days} days ago — "
-                    f"this site was set up very recently"
-                )
-            elif cert_age_days < 30:
-                risk += SCORE_UNDER_30_DAYS
-                flags.append(
-                    f"SSL certificate is {cert_age_days} days old — "
-                    f"site was set up or renewed recently"
-                )
-            # 30+ days: no flag — normal operation
+    # Domain match via Subject Alternative Names
+    # cert["subjectAltName"] is a tuple of ("DNS", "example.com") pairs
+    san_list: list[tuple[str, str]] = []
+    raw_san = cert.get("subjectAltName")
+    if isinstance(raw_san, (list, tuple)):
+        for entry in raw_san:
+            if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                san_list.append((str(entry[0]), str(entry[1])))
 
-        except ValueError:
-            pass
-
-    # ── Certificate expiry ──────────────────────────────────────────────────
-    not_after_str     = cert.get("notAfter", "")
-    days_until_expiry = None
-
-    if not_after_str:
-        try:
-            not_after = datetime.strptime(
-                not_after_str, "%b %d %H:%M:%S %Y %Z"
-            ).replace(tzinfo=timezone.utc)
-            days_until_expiry = (not_after - datetime.now(timezone.utc)).days
-
-            if days_until_expiry < 14:
-                risk += SCORE_EXPIRY_14_DAYS
-                flags.append(
-                    f"SSL certificate expires in {days_until_expiry} days — "
-                    f"legitimate organisations maintain their certificates"
-                )
-        except ValueError:
-            pass
-
-    # ── Domain match ────────────────────────────────────────────────────────
-    san_list    = cert.get("subjectAltName", [])
     cert_domain = san_list[0][1] if san_list else ""
 
     domain_matches = any(
-        clean_domain == san[1].lstrip("*.")
-        or clean_domain.endswith("." + san[1].lstrip("*."))
-        for san in san_list
-        if san[0] == "DNS"
+        clean_domain == san_host.lstrip("*.")
+        or clean_domain.endswith("." + san_host.lstrip("*."))
+        for san_type, san_host in san_list
+        if san_type == "DNS"
     )
 
     if not domain_matches and san_list:
         risk += SCORE_DOMAIN_MISMATCH
-        flags.append(
-            "SSL certificate domain does not match the website domain — "
-            "possible impersonation"
-        )
+        flags.append("SSL certificate domain does not match the website domain — possible impersonation")
+
+    not_after_str  = str(cert.get("notAfter", ""))
+    not_before_str = str(cert.get("notBefore", ""))
 
     return {
         "has_ssl":             True,

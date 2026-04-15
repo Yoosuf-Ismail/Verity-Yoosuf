@@ -35,6 +35,23 @@ def _ensure_backup_dir() -> Path:
     path.mkdir(parents=True, exist_ok=True)
     return path
 
+def _resolve_backup_file_path(backup_file_path: str) -> Path:
+    """
+    Resolves a backup file path safely inside BACKUP_DIR only.
+    Accepts either a bare filename or a path inside the backup directory.
+    """
+    backup_dir = _ensure_backup_dir().resolve()
+    requested = Path(backup_file_path)
+
+    if not requested.is_absolute():
+        requested = backup_dir / requested
+
+    resolved = requested.resolve()
+
+    if backup_dir not in resolved.parents and resolved != backup_dir:
+        raise ValueError("Backup file must be inside the configured backup directory")
+
+    return resolved
 
 def _export_collection(db, collection_name: str) -> list[dict]:
     #Exports all documents from a Firestore collection.
@@ -110,7 +127,7 @@ def _rotate_old_backups(backup_dir: Path) -> None:
             logger.warning("Could not delete old backup %s: %s", old_backup, exc)
 
 
-def restore_from_backup(backup_file_path: str, collection: str = None) -> dict:
+def restore_from_backup(backup_file_path: str, collection: str | None = None) -> dict:
     #Restores Firestore data from a backup JSON file.
 
     from app.services.database_service import get_db
@@ -120,8 +137,11 @@ def restore_from_backup(backup_file_path: str, collection: str = None) -> dict:
         return {"error": "Firebase not connected", "success": False}
 
     try:
-        with open(backup_file_path, "r", encoding="utf-8") as f:
+        safe_path = _resolve_backup_file_path(backup_file_path)
+        with open(safe_path, "r", encoding="utf-8") as f:
             backup_data = json.load(f)
+    except ValueError as exc:
+        return {"error": str(exc), "success": False}
     except Exception as exc:
         return {"error": f"Could not read backup file: {exc}", "success": False}
 

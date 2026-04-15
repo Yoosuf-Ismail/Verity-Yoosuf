@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify, request
 from google.cloud import firestore
 from google.cloud.firestore_v1 import DocumentSnapshot
 
+from app.routes.auth_routes import _get_token_from_request, _decode_token
 from app.services.database_service import (
     get_all_reports,
     get_db,
@@ -20,8 +21,6 @@ logger = get_logger(__name__)
 
 report_bp = Blueprint("report", __name__)
 
-# Suggested reasons shown to users. These are suggestions, not a hard whitelist.
-# The validation accepts any reasonable string (see _validate_reasons below).
 SUGGESTED_REASONS = [
     "Requesting cryptocurrency payments",
     "No charity registration number visible",
@@ -44,67 +43,48 @@ SUGGESTED_REASONS = [
     "Other",
 ]
 
-# Per-user rate limiting: max 20 reports per hour
-# Different users reporting the same URL is allowed and encouraged —
-# this is how community validation works (same as VirusTotal).
 _rate_tracker: dict[str, list[float]] = defaultdict(list)
 _RATE_WINDOW = 3600
 _RATE_LIMIT  = 20
 
 
-def _validate_reasons(reasons: list) -> tuple[bool, str]:
+def _resolve_report_user_id() -> str:
     """
-    Validates report reasons. Rules:
-    - Must be a non-empty list
-    - Each reason must be a non-empty string
-    - Each reason must be at least 5 characters (prevents single-letter spam)
-    - Each reason must be at most 200 characters (prevents abuse)
+    Resolves the submitter identity from the JWT token only.
+    Falls back to 'anonymous' for unauthenticated users.
+    Any user_id field in the request body is intentionally ignored.
+    """
+    token = _get_token_from_request()
+    if token:
+        payload = _decode_token(token)
+        if payload and payload.get("user_id"):
+            return payload["user_id"]
+    return "anonymous"
 
-    We do NOT require reasons to match the suggested list exactly.
-    Users know what they saw — they should be able to describe it.
-    The suggested list is shown in the frontend as a starting point.
-    """
+
+def _validate_reasons(reasons: list) -> tuple[bool, str]:
     if not reasons or not isinstance(reasons, list):
         return False, "At least one reason is required"
     for r in reasons:
         if not isinstance(r, str) or len(r.strip()) < 5:
-            return False, "Each reason must be at least 5 characters long"
+            return False, "Each reason must be at least 5 characters"
         if len(r.strip()) > 200:
             return False, "Each reason must be 200 characters or fewer"
     return True, ""
 
 
 def _is_rate_limited(user_id: str) -> tuple[bool, str]:
-    """Per-user rate limit check. Different users can report the same URL."""
     now   = time.time()
     key   = user_id or "anonymous"
-    times = _rate_tracker[key]
-
-    # Remove timestamps outside the window
-    _rate_tracker[key] = [t for t in times if t > now - _RATE_WINDOW]
-
+    _rate_tracker[key] = [t for t in _rate_tracker[key] if t > now - _RATE_WINDOW]
     if len(_rate_tracker[key]) >= _RATE_LIMIT:
-        return True, f"You have submitted too many reports this hour. Please wait before submitting more."
-
+        return True, "You have submitted too many reports this hour. Please wait before submitting more."
     _rate_tracker[key].append(now)
     return False, ""
 
 
 @report_bp.route("/reports", methods=["POST"])
 def submit_report():
-    """
-    Submits a community scam report.
-
-    Multiple users reporting the same URL is intentional and encouraged —
-    each report adds independent evidence. The upvote system lets the
-    community validate which reports are most credible.
-
-    Same user submitting the same URL twice is blocked (per-user duplicate check).
-    Different users submitting the same URL is allowed.
-
-    If a scan_id is provided, scan evidence (score, verdict, flags) is
-    automatically attached to the report from Firestore.
-    """
     data = request.get_json()
     if not data or "url" not in data:
         return jsonify({"error": "A URL is required to submit a report"}), 400
@@ -118,14 +98,12 @@ def submit_report():
         return jsonify({"error": reason_error}), 400
 
     url     = data["url"].strip()
-    user_id = data.get("user_id", "anonymous")
+    user_id = _resolve_report_user_id()
 
-    # Rate limit check
     limited, limit_msg = _is_rate_limited(user_id)
     if limited:
         return jsonify({"error": limit_msg}), 429
 
-    # Block same user reporting same URL twice
     db = get_db()
     if db and user_id != "anonymous":
         try:
@@ -134,21 +112,17 @@ def submit_report():
                 db.collection("community_reports")
                 .where(filter=FieldFilter("submitted_by", "==", user_id))
                 .where(filter=FieldFilter("url", "==", url))
-                .limit(1)
-                .stream()
+                .limit(1).stream()
             )
             if existing:
                 return jsonify({
-                    "error": "You have already submitted a report for this URL. "
-                             "Other users can still report it independently."
+                    "error": "You have already submitted a report for this URL. Other users can still report it independently."
                 }), 409
         except Exception as exc:
             logger.warning("Duplicate check failed: %s", exc)
 
-    # Attach scan evidence if scan_id provided
     scan_evidence: dict = {}
     scan_id = data.get("scan_id")
-
     if scan_id and db:
         try:
             snap = cast(DocumentSnapshot, db.collection("scan_results").document(scan_id).get())
@@ -176,13 +150,16 @@ def submit_report():
         "submitted_by":  user_id,
         "timestamp":     datetime.now(timezone.utc).isoformat(),
         "upvotes":       0,
+        "downvotes":     0,
         "scan_evidence": scan_evidence,
         "status":        "pending",
     }
 
     report_id = save_report(report)
-    logger.info("Report submitted: url=%s id=%s user=%s evidence=%s", url, report_id, user_id, bool(scan_evidence))
+    if report_id is None:
+        return jsonify({"error": "Could not save your report. Please try again."}), 500
 
+    logger.info("Report submitted: url=%s id=%s user=%s", url, report_id, user_id)
     return jsonify({
         "message":                "Your report has been submitted successfully",
         "report_id":              report_id,
@@ -192,38 +169,27 @@ def submit_report():
 
 @report_bp.route("/reports/reasons", methods=["GET"])
 def get_suggested_reasons():
-    """
-    Returns suggested reasons to help users describe what they saw.
-    These are suggestions — users can write their own reason as long as
-    it is between 5 and 200 characters.
-    """
     return jsonify({
         "suggested_reasons": SUGGESTED_REASONS,
-        "note": "These are suggestions. You can write your own reason (5–200 characters).",
+        "note": "These are suggestions. You can write your own reason (5-200 characters).",
     }), 200
 
 
 @report_bp.route("/reports", methods=["GET"])
 def list_reports():
-    """Returns community reports, optionally filtered by crisis and/or status."""
     crisis_filter = request.args.get("crisis")
     status_filter = request.args.get("status")
-
     reports = get_reports_by_crisis(crisis_filter) if crisis_filter else get_all_reports()
-
     if status_filter:
         reports = [r for r in reports if r.get("status") == status_filter]
-
     return jsonify({"reports": reports, "count": len(reports)}), 200
 
 
 @report_bp.route("/reports/upvote", methods=["POST"])
 def upvote_report():
-    """Increments the upvote count on a community report by 1."""
     data = request.get_json()
     if not data or "report_id" not in data:
         return jsonify({"error": "report_id is required"}), 400
-
     try:
         db = get_db()
         if not db:
@@ -238,12 +204,27 @@ def upvote_report():
         return jsonify({"error": "Could not upvote this report"}), 500
 
 
+@report_bp.route("/reports/downvote", methods=["POST"])
+def downvote_report():
+    data = request.get_json()
+    if not data or "report_id" not in data:
+        return jsonify({"error": "report_id is required"}), 400
+    try:
+        db = get_db()
+        if not db:
+            return jsonify({"error": "Database not available"}), 503
+        db.collection("community_reports").document(
+            data["report_id"]
+        ).update({"downvotes": firestore.Increment(1)})
+        logger.info("Report downvoted: report_id=%s", data["report_id"])
+        return jsonify({"message": "Downvoted successfully"}), 200
+    except Exception as exc:
+        logger.error("downvote_report error: %s", exc)
+        return jsonify({"error": "Could not downvote this report"}), 500
+
+
 @report_bp.route("/feedback", methods=["POST"])
 def submit_feedback():
-    """
-    Saves platform feedback to Firestore scan_feedback collection.
-    message is required. rating (1–5) and category are optional.
-    """
     data = request.get_json()
     if not data or not data.get("message"):
         return jsonify({"error": "A message is required"}), 400
@@ -257,21 +238,18 @@ def submit_feedback():
         except (TypeError, ValueError):
             return jsonify({"error": "Rating must be a number between 1 and 5"}), 400
 
+    user_id = _resolve_report_user_id()
+
     feedback = {
-        "user_id":   data.get("user_id", "anonymous"),
+        "user_id":   user_id,
         "message":   data["message"].strip(),
         "rating":    rating,
         "category":  data.get("category", "general"),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
-
     feedback_id = save_feedback(feedback)
-
-    if str(feedback_id).startswith("error-"):
+    if feedback_id is None:
         return jsonify({"error": "Could not save your feedback. Please try again."}), 500
 
-    logger.info("Feedback submitted: id=%s user=%s", feedback_id, feedback["user_id"])
-    return jsonify({
-        "message":     "Thank you for your feedback",
-        "feedback_id": feedback_id,
-    }), 201
+    logger.info("Feedback submitted: id=%s user=%s", feedback_id, user_id)
+    return jsonify({"message": "Thank you for your feedback", "feedback_id": feedback_id}), 201

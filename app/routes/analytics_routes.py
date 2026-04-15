@@ -1,3 +1,5 @@
+from collections import Counter
+
 from flask import Blueprint, jsonify, request
 
 from app.services.database_service import get_db, get_platform_stats
@@ -8,35 +10,51 @@ logger = get_logger(__name__)
 analytics_bp = Blueprint("analytics", __name__)
 
 
+def _normalise_verdict(verdict: str) -> str:
+    """Converts 'HIGH RISK' (legacy) and 'HIGH_RISK' (current) to a single form."""
+    return verdict.replace(" ", "_").upper() if verdict else ""
+
+
+_FLAGGED_VERDICTS = {"HIGH_RISK", "SUSPICIOUS"}
+
+
+def _parse_limit(raw_value: str | None, default: int = 10, minimum: int = 1, maximum: int = 50) -> int:
+    try:
+        value = int(raw_value) if raw_value is not None else default
+    except (TypeError, ValueError):
+        raise ValueError("limit must be a whole number")
+    return max(minimum, min(value, maximum))
+
+
 @analytics_bp.route("/analytics/stats", methods=["GET"])
 def platform_stats():
-    #Returns aggregate scan statistics for the platform dashboard.
-
+    """Returns aggregate scan statistics for the platform dashboard."""
     try:
         stats = get_platform_stats()
         return jsonify(stats), 200
     except Exception as exc:
         logger.error("platform_stats error: %s", exc)
         return jsonify({
-            "error":       "Could not retrieve platform statistics",
+            "error": "Could not retrieve platform statistics",
             "total_scans": 0,
-            "high_risk":   0,
-            "suspicious":  0,
-            "safe":        0,
+            "high_risk": 0,
+            "suspicious": 0,
+            "safe": 0,
         }), 500
 
 
 @analytics_bp.route("/analytics/recent", methods=["GET"])
 def recent_scans():
-    #Returns the most recent scan results across all users.
-
+    """Returns the most recent scan results across all users."""
     try:
         db = get_db()
         if not db:
-            return jsonify({"scans": []}), 200
+            return jsonify({"scans": [], "count": 0}), 200
 
-        # Cap the limit to prevent abuse — satisfies NFR performance requirements
-        limit = min(int(request.args.get("limit", 10)), 50)
+        try:
+            limit = _parse_limit(request.args.get("limit"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
 
         docs = (
             db.collection("scan_results")
@@ -45,16 +63,15 @@ def recent_scans():
             .stream()
         )
 
-        scans = []
+        scans: list[dict] = []
         for doc in docs:
-            data = doc.to_dict()
-            # Only expose non-sensitive summary fields
+            data = doc.to_dict() or {}
             scans.append({
-                "scan_id":        doc.id,
-                "domain":         data.get("domain"),
-                "verdict":        data.get("verdict"),
-                "score":          data.get("score"),
-                "timestamp":      data.get("timestamp"),
+                "scan_id": doc.id,
+                "domain": data.get("domain"),
+                "verdict": data.get("verdict"),
+                "score": data.get("score"),
+                "timestamp": data.get("timestamp"),
                 "matched_crisis": data.get("matched_crisis"),
             })
 
@@ -67,26 +84,25 @@ def recent_scans():
 
 @analytics_bp.route("/analytics/crisis-stats", methods=["GET"])
 def crisis_stats():
-    #Returns scam detection counts grouped by crisis event.
-
+    """Returns scam detection counts grouped by crisis event."""
     try:
         db = get_db()
         if not db:
-            return jsonify({"crises": []}), 200
+            return jsonify({"crises": [], "count": 0}), 200
 
         docs = db.collection("crisis_events").stream()
-        crises = []
+        crises: list[dict] = []
+
         for doc in docs:
-            data = doc.to_dict()
+            data = doc.to_dict() or {}
             crises.append({
-                "crisis_id":          doc.id,
-                "title":              data.get("title", ""),
+                "crisis_id": doc.id,
+                "title": data.get("title", ""),
                 "donation_scam_count": data.get("donation_scam_count", 0),
-                "severity":           data.get("severity", ""),
-                "status":             data.get("status", ""),
+                "severity": data.get("severity", ""),
+                "status": data.get("status", ""),
             })
 
-        # Sort by scam count descending so most-targeted crises appear first
         crises.sort(key=lambda x: x["donation_scam_count"], reverse=True)
         return jsonify({"crises": crises, "count": len(crises)}), 200
 
@@ -97,23 +113,19 @@ def crisis_stats():
 
 @analytics_bp.route("/analytics/top-flags", methods=["GET"])
 def top_flags():
-    #Returns the most common risk flags raised across all scans.
-
+    """Returns the most common risk flags raised across all scans."""
     try:
         db = get_db()
         if not db:
-            return jsonify({"flags": []}), 200
-
-        from collections import Counter
+            return jsonify({"flags": [], "total": 0}), 200
 
         all_flags: list[str] = []
         for doc in db.collection("scan_results").stream():
-            data  = doc.to_dict()
+            data = doc.to_dict() or {}
             flags = data.get("flags", [])
             if isinstance(flags, list):
-                all_flags.extend(flags)
+                all_flags.extend(str(flag) for flag in flags)
 
-        # Count occurrences and return top 20
         flag_counts = [
             {"flag": flag, "count": count}
             for flag, count in Counter(all_flags).most_common(20)
@@ -124,3 +136,80 @@ def top_flags():
     except Exception as exc:
         logger.error("top_flags error: %s", exc)
         return jsonify({"error": "Could not retrieve flag statistics"}), 500
+
+
+@analytics_bp.route("/analytics/verdict-breakdown", methods=["GET"])
+def verdict_breakdown():
+    """
+    Returns a count of scans per verdict, normalised so legacy 'HIGH RISK'
+    and new 'HIGH_RISK' documents are counted together.
+    """
+    try:
+        db = get_db()
+        if not db:
+            return jsonify({"high_risk": 0, "suspicious": 0, "safe": 0, "total": 0}), 200
+
+        counts = {
+            "HIGH_RISK": 0,
+            "SUSPICIOUS": 0,
+            "SAFE": 0,
+        }
+
+        total = 0
+        for doc in db.collection("scan_results").stream():
+            data = doc.to_dict() or {}
+            verdict = _normalise_verdict(data.get("verdict", ""))
+            if verdict in counts:
+                counts[verdict] += 1
+            total += 1
+
+        return jsonify({
+            "high_risk": counts["HIGH_RISK"],
+            "suspicious": counts["SUSPICIOUS"],
+            "safe": counts["SAFE"],
+            "total": total,
+        }), 200
+
+    except Exception as exc:
+        logger.error("verdict_breakdown error: %s", exc)
+        return jsonify({"error": "Could not retrieve verdict breakdown"}), 500
+
+
+@analytics_bp.route("/analytics/flagged-scans", methods=["GET"])
+def flagged_scans():
+    """Returns recent scans whose verdict is HIGH_RISK or SUSPICIOUS."""
+    try:
+        db = get_db()
+        if not db:
+            return jsonify({"scans": [], "count": 0}), 200
+
+        try:
+            limit = _parse_limit(request.args.get("limit"), default=20)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        scans: list[dict] = []
+        for doc in db.collection("scan_results").order_by("timestamp", direction="DESCENDING").stream():
+            data = doc.to_dict() or {}
+            verdict = _normalise_verdict(data.get("verdict", ""))
+            if verdict not in _FLAGGED_VERDICTS:
+                continue
+
+            scans.append({
+                "scan_id": doc.id,
+                "domain": data.get("domain"),
+                "url": data.get("url"),
+                "verdict": data.get("verdict"),
+                "score": data.get("score"),
+                "timestamp": data.get("timestamp"),
+                "matched_crisis": data.get("matched_crisis"),
+            })
+
+            if len(scans) >= limit:
+                break
+
+        return jsonify({"scans": scans, "count": len(scans)}), 200
+
+    except Exception as exc:
+        logger.error("flagged_scans error: %s", exc)
+        return jsonify({"error": "Could not retrieve flagged scans"}), 500

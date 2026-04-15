@@ -26,8 +26,6 @@ Rules:
 
 
 def _call_gemini(messages: list) -> str:
-    if not GEMINI_API_KEY:
-        return "The AI assistant is not configured. Please add GEMINI_API_KEY to your .env file."
 
     # Convert history to Gemini format
     contents = []
