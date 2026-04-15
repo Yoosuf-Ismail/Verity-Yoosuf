@@ -41,7 +41,34 @@ def _admin_required(f):
 def _snap(ref) -> DocumentSnapshot:
     return cast(DocumentSnapshot, ref.get())
 
+@admin_bp.route("/admin/users/demote", methods=["POST"])
+@_admin_required
+def demote_user(**kwargs):
+    data = request.get_json() or {}
+    user_id = data.get("user_id")
 
+    if not user_id:
+        return jsonify({"error": "user_id is required"}), 400
+
+    # optional safety: stop an admin demoting themselves
+    if user_id == kwargs["current_user_id"]:
+        return jsonify({"error": "You cannot demote your own account"}), 400
+
+    success = update_user(user_id, {"role": "user"})
+    if not success:
+        return jsonify({"error": "Could not demote user"}), 500
+
+    logger.info(
+        "Admin demoted user: target_user_id=%s by user_id=%s username=%s",
+        user_id,
+        kwargs["current_user_id"],
+        kwargs["current_username"],
+    )
+
+    return jsonify({
+        "message": "User demoted to normal user successfully",
+        "user_id": user_id,
+    }), 200
 @admin_bp.route("/admin/users/promote", methods=["POST"])
 @_admin_required
 def promote_user(**kwargs):
