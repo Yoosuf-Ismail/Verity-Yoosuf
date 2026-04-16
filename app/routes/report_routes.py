@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, jsonify, request
 from google.cloud import firestore
 
-from app.routes.auth_routes import require_auth
+from app.routes.auth_routes import require_auth, _get_token_from_request, _decode_token
 from app.services.database_service import (
     get_all_reports,
     get_db,
@@ -34,6 +34,26 @@ VALID_REASONS = [
 
 @report_bp.route("/reports", methods=["POST"])
 def submit_report():
+    """
+    Submits a community scam report.
+
+    Request body (JSON):
+        url         (str, required)
+        reasons     (list[str], optional if legacy reason is supplied)
+        reason      (str, legacy single-reason fallback)
+        description (str, optional)
+        crisis      (str, optional)
+        scan_id     (str, optional): Attach evidence from an existing scan
+
+    Behaviour:
+        - If a valid auth token is present, submitted_by is taken from the JWT user_id.
+        - Otherwise submitted_by defaults to "anonymous".
+        - This makes /reports/mine work correctly for logged-in users.
+
+    Returns:
+        201 with report_id on success.
+        400 if url or reasons are missing.
+    """
     data = request.get_json()
     if not data or "url" not in data:
         return jsonify({"error": "url is required"}), 400
@@ -44,6 +64,17 @@ def submit_report():
         reasons = [data.get("reason")]
     if not reasons:
         return jsonify({"error": "at least one reason is required"}), 400
+
+    # Resolve logged-in user from token if available
+    submitted_by = "anonymous"
+    try:
+        token = _get_token_from_request()
+        if token:
+            payload = _decode_token(token)
+            if payload and payload.get("user_id"):
+                submitted_by = payload["user_id"]
+    except Exception as exc:
+        logger.warning("Could not resolve report submitter from token: %s", exc)
 
     # Optionally enrich with existing scan result data
     scan_evidence = {}
@@ -71,7 +102,7 @@ def submit_report():
         "reasons": reasons,
         "description": data.get("description", ""),
         "crisis": data.get("crisis", "Unknown"),
-        "submitted_by": data.get("user_id", "anonymous"),
+        "submitted_by": submitted_by,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "upvotes": 0,
         "scan_evidence": scan_evidence,
@@ -79,7 +110,12 @@ def submit_report():
     }
 
     report_id = save_report(report)
-    logger.info("Report submitted: url=%s id=%s", data["url"], report_id)
+    logger.info(
+        "Report submitted: url=%s id=%s submitted_by=%s",
+        data["url"],
+        report_id,
+        submitted_by,
+    )
 
     return jsonify({
         "message": "Report submitted successfully",
@@ -222,3 +258,5 @@ def submit_feedback():
         "message": "Feedback submitted successfully",
         "feedback_id": feedback_id,
     }), 201
+
+
