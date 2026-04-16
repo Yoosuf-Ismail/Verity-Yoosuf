@@ -10,92 +10,137 @@ logger = get_logger(__name__)
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# Configuration
 ENABLE_JS_RENDERING = os.getenv("ENABLE_JS_RENDERING", "true").lower() == "true"
 
-# Minimum text length from Tier 1 before upgrading to JS rendering.
 JS_UPGRADE_THRESHOLD = 200
 
-HEADERS = {
-    "User-Agent": (
+USER_AGENTS = [
+    (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
+        "Chrome/122.0.0.0 Safari/537.36"
     ),
-    "Accept":          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.5",
-    "Connection":      "keep-alive",
-}
+    (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:124.0) "
+        "Gecko/20100101 Firefox/124.0"
+    ),
+]
 
-# JS errors that are purely internal config issues — never shown to users
-_JS_INTERNAL_ERRORS = (
-    "not available",
-    "not installed",
-    "js rendering not available",
-    "importerror",
-)
+BASE_HEADERS = {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Connection": "keep-alive",
+    "Upgrade-Insecure-Requests": "1",
+}
 
 
 def _parse_html(html: str, url: str) -> dict:
-    # Extracts title, clean text, and links from raw HTML.
+    """
+    Extracts title, clean text, and links from raw HTML.
 
-    soup  = BeautifulSoup(html, "html.parser")
-    title = soup.title.string.strip() if soup.title else ""
+    Args:
+        html: Raw HTML string.
+        url:  Source URL (used for logging).
+
+    Returns:
+        dict with title, text, links.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    title = soup.title.string.strip() if soup.title and soup.title.string else ""
 
     for tag in soup(["script", "style", "nav", "footer", "header", "noscript"]):
         tag.decompose()
 
-    text  = " ".join(soup.get_text().split())
+    text = " ".join(soup.get_text().split())
     links = [a.get("href", "") for a in soup.find_all("a", href=True)]
 
     return {"title": title, "text": text, "links": links}
 
 
 def _scrape_basic(url: str) -> dict:
-    # Tier 1: Plain HTTP request + BeautifulSoup parsing.
+    """
+    Basic scrape with lightweight retry/fallback behavior.
 
-    try:
-        response = requests.get(
-            url,
-            headers=HEADERS,
-            timeout=15,
-            allow_redirects=True,
-            verify=False,
-        )
-        response.raise_for_status()
-        parsed = _parse_html(response.text, url)
+    Tries twice with slightly different browser-like headers.
+    Retries once for common temporary/blocking HTTP statuses.
+    """
+    session = requests.Session()
+    last_error = "Scraping failed"
 
-        return {
-            "success": True,
-            "title":   parsed["title"],
-            "text":    parsed["text"],
-            "links":   parsed["links"],
-            "error":   None,
-            "method":  "basic",
+    for attempt in range(2):
+        headers = {
+            **BASE_HEADERS,
+            "User-Agent": USER_AGENTS[attempt % len(USER_AGENTS)],
+            "Referer": "https://www.google.com/",
         }
 
-    except requests.exceptions.Timeout:
-        return {"success": False, "title": "", "text": "", "links": [],
-                "error": "Request timed out", "method": "basic"}
-    except requests.exceptions.SSLError:
-        return {"success": False, "title": "", "text": "", "links": [],
-                "error": "SSL error — site has certificate issues", "method": "basic"}
-    except requests.exceptions.ConnectionError:
-        return {"success": False, "title": "", "text": "", "links": [],
-                "error": "Could not connect to website", "method": "basic"}
-    except Exception as exc:
-        return {"success": False, "title": "", "text": "", "links": [],
-                "error": str(exc), "method": "basic"}
+        try:
+            response = session.get(
+                url,
+                headers=headers,
+                timeout=20,
+                allow_redirects=True,
+                verify=False,
+            )
+            response.raise_for_status()
+            parsed = _parse_html(response.text, url)
+
+            return {
+                "success": True,
+                "title": parsed["title"],
+                "text": parsed["text"],
+                "links": parsed["links"],
+                "error": None,
+                "method": "basic",
+            }
+
+        except requests.exceptions.Timeout:
+            last_error = "Request timed out"
+
+        except requests.exceptions.SSLError:
+            last_error = "SSL error — site has certificate issues"
+
+        except requests.exceptions.ConnectionError:
+            last_error = "Could not connect to website"
+
+        except requests.exceptions.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else "unknown"
+            last_error = f"HTTP {status}"
+
+            # Retry only for temporary/blocking style errors
+            if status not in (403, 429, 500, 502, 503, 504):
+                break
+
+        except Exception as exc:
+            last_error = str(exc)
+            break
+
+    return {
+        "success": False,
+        "title": "",
+        "text": "",
+        "links": [],
+        "error": last_error,
+        "method": "basic",
+    }
 
 
 def _scrape_with_js(url: str) -> dict:
-    # Tier 2: JavaScript rendering using requests-html + Chromium.
-
     try:
         from requests_html import HTMLSession
 
-        session  = HTMLSession()
-        response = session.get(url, headers=HEADERS, timeout=20, verify=False)
+        session = HTMLSession()
+        response = session.get(
+            url,
+            headers={
+                **BASE_HEADERS,
+                "User-Agent": USER_AGENTS[0],
+                "Referer": "https://www.google.com/",
+            },
+            timeout=20,
+            verify=False,
+        )
+
         response.html.render(timeout=10, sleep=2)
 
         parsed = _parse_html(response.html.html, url)
@@ -103,42 +148,40 @@ def _scrape_with_js(url: str) -> dict:
 
         return {
             "success": True,
-            "title":   parsed["title"],
-            "text":    parsed["text"],
-            "links":   parsed["links"],
-            "error":   None,
-            "method":  "js_rendered",
+            "title": parsed["title"],
+            "text": parsed["text"],
+            "links": parsed["links"],
+            "error": None,
+            "method": "js_rendered",
         }
 
     except ImportError:
-        # requests-html not installed gets logged internally
-        logger.debug(
+        logger.warning(
             "requests-html not installed — JS rendering unavailable. "
-            "Install with: pip install requests-html --break-system-packages"
+            "Install with: pip install requests-html"
         )
-        return {"success": False, "title": "", "text": "", "links": [],
-                "error": "JS rendering not available", "method": "js_rendered"}
+        return {
+            "success": False,
+            "title": "",
+            "text": "",
+            "links": [],
+            "error": "JS rendering not available",
+            "method": "js_rendered",
+        }
+
     except Exception as exc:
         logger.warning("JS rendering failed for %s: %s", url, exc)
-        return {"success": False, "title": "", "text": "", "links": [],
-                "error": f"JS rendering failed: {str(exc)}", "method": "js_rendered"}
-
-
-def _is_internal_js_error(error: str) -> bool:
-    # Returns True if the JS rendering error is a pure config/install issue
-    # that should never be shown to users.
-
-    if not error:
-        return False
-    error_lower = error.lower()
-    return any(marker in error_lower for marker in _JS_INTERNAL_ERRORS)
+        return {
+            "success": False,
+            "title": "",
+            "text": "",
+            "links": [],
+            "error": f"JS rendering failed: {str(exc)}",
+            "method": "js_rendered",
+        }
 
 
 def scrape_webpage(url: str) -> dict:
-    # Main scraper function called by scan_routes.py.
-
-
-    # Tier 1: Basic scrape
     basic_result = _scrape_basic(url)
 
     basic_text_length = len(basic_result.get("text", ""))
@@ -147,7 +190,6 @@ def scrape_webpage(url: str) -> dict:
         url, basic_result["success"], basic_text_length,
     )
 
-    # Decide whether to upgrade to JS rendering
     should_try_js = (
         ENABLE_JS_RENDERING
         and (
@@ -164,6 +206,7 @@ def scrape_webpage(url: str) -> dict:
             "(basic text length: %d, threshold: %d)",
             url, basic_text_length, JS_UPGRADE_THRESHOLD,
         )
+
         js_result = _scrape_with_js(url)
         js_text_length = len(js_result.get("text", ""))
 
@@ -180,30 +223,21 @@ def scrape_webpage(url: str) -> dict:
             )
             return js_result
 
-    # Return basic result if it worked
     if basic_result["success"]:
         return basic_result
 
-    # If both tiers failed then build a clean user-facing error message. 
-    error_msg = basic_result.get("error", "Could not retrieve page content")
-
+    error_msg = basic_result.get("error", "Scraping failed")
     if js_result is not None:
         js_error = js_result.get("error", "")
-        # Only append JS error if it's a genuine failure, not a config issue
-        if js_error and not _is_internal_js_error(js_error):
-            error_msg = f"{error_msg}; {js_error}"
-        else:
-            logger.debug(
-                "JS render error suppressed from user output for %s: %s",
-                url, js_error,
-            )
+        if js_error:
+            error_msg = f"{error_msg}; JS render: {js_error}"
 
     logger.warning("All scraping methods failed for %s: %s", url, error_msg)
     return {
         "success": False,
-        "title":   "",
-        "text":    "",
-        "links":   [],
-        "error":   error_msg,
-        "method":  "both_failed",
+        "title": "",
+        "text": "",
+        "links": [],
+        "error": error_msg,
+        "method": "both_failed",
     }
