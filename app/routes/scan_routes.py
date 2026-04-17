@@ -22,6 +22,10 @@ from app.services.ssl_checker import check_ssl
 from app.services.urgency_analyzer import analyze_urgency
 from app.services.url_validator import validate_url
 from app.services.web_scanner import scrape_webpage
+
+# ---> NEW IMPORT: Import the whole service module to ensure safe loading <---
+from app.services import roberta_service 
+
 from app.utils.helper_functions import safe_run
 from app.utils.logger import get_logger
 from app.utils.translations import (
@@ -319,13 +323,26 @@ def scan_url():
 
         org_info_result = safe_run(check_org_info, page_text, default=_default, label="org_info_checker")
         module_statuses["org_info"] = _classify_module_result("org_info", org_info_result)
+        
+        # ---> NEW: Run RoBERTa AI if model loaded properly <---
+        ml_predict_func = roberta_service.roberta_detector.predict if roberta_service.roberta_detector else None
+        
+        if ml_predict_func:
+            ml_result = safe_run(ml_predict_func, page_text, default={"label": "legit", "confidence": 0.0}, label="roberta_ml")
+        else:
+            ml_result = {"label": "legit", "confidence": 0.0, "error": "Model not loaded"}
+            
+        module_statuses["roberta_ml"] = _module_ok(ml_result)
     else:
         crypto_result   = {"risk_contribution": 0, "flags": []}
         urgency_result  = {"risk_contribution": 0, "flags": []}
         org_info_result = {"risk_contribution": 0, "flags": []}
-        module_statuses["crypto"]   = _module_skipped(_skip_msg)
-        module_statuses["urgency"]  = _module_skipped(_skip_msg)
-        module_statuses["org_info"] = _module_skipped(_skip_msg)
+        ml_result       = {"label": "legit", "confidence": 0.0} # <-- NEW Default
+        
+        module_statuses["crypto"]     = _module_skipped(_skip_msg)
+        module_statuses["urgency"]    = _module_skipped(_skip_msg)
+        module_statuses["org_info"]   = _module_skipped(_skip_msg)
+        module_statuses["roberta_ml"] = _module_skipped(_skip_msg) # <-- NEW Skipped
         logger.warning("Scrape failed for %s — text-dependent modules skipped", url)
 
     similarity_result = safe_run(
@@ -446,6 +463,9 @@ def scan_url():
             "url":        validation,
             "similarity": similarity_result,
             "crisis":     crisis_result,
+            
+            # ---> NEW: The RoBERTa model's prediction is saved directly to the database <---
+            "ai_prediction": ml_result,
         },
         "page_title":   scrape_result.get("title", ""),
         "scrape_error": scrape_result.get("error"),
