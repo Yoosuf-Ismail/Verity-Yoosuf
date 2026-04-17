@@ -1,0 +1,255 @@
+import csv
+import json
+from pathlib import Path
+from typing import Any
+
+from openpyxl import load_workbook
+
+from app.services.database_service import init_firebase, get_db
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE_DIR / "data"
+
+
+# Map each file to its Firestore collection
+DATASETS = {
+    "charities.json": "charities",
+    "charity_crisis_events.json": "charity_crisis_events",
+    "charity_phones.json": "charity_phones",
+    "countries.json": "countries",
+    "users.json": "user_accounts",
+    "community_reports.json": "community_reports",
+    "scan_results.json": "scan_results",
+    "scam_wallets.json": "scam_wallets",
+    "crisis_events.json": "crisis_events",
+    "community_votes.json": "community_votes",
+    "verified_scam_urls.json": "verified_scam_urls",
+    "new_crisis_events.json": "new_crisis_events",
+}
+
+BOOLEAN_FIELDS = {
+    "verified",
+    "is_primary",
+    "is_active",
+    "known_scam",
+    "show_charities",
+    "scan_complete",
+    "partial_results",
+}
+
+INTEGER_FIELDS = {
+    "registration_number",
+    "donation_scam_count",
+    "reported_count",
+    "score",
+    "upvotes",
+    "rating",
+    "risk_contribution",
+    "total_reports",
+}
+
+FLOAT_FIELDS = {
+    "latitude",
+    "longitude",
+    "similarity_percent",
+    "ml_scam_probability",
+}
+
+ARRAY_FIELDS = {
+    "crisis_types",
+    "affected_countries",
+    "keywords",
+    "flags",
+    "reasons",
+    "detected_phrases",
+}
+
+
+ID_FIELD_BY_COLLECTION = {
+    "charities": "charity_id",
+    "charity_crisis_events": "id",
+    "charity_phones": "id",
+    "countries": "country_id",
+    "user_accounts": "user_id",
+    "community_reports": "report_id",
+    "scan_results": "scan_id",
+    "scam_wallets": "wallet_id",
+    "crisis_events": "crisis_id",
+    "community_votes": "vote_id",
+    "verified_scam_urls": "url_id",
+    "new_crisis_events": "id",
+}
+
+
+def normalise_value(key: str, value: Any) -> Any:
+    if value is None:
+        return None
+
+    if isinstance(value, str):
+        value = value.strip()
+
+        if value == "":
+            return None
+
+        if key in BOOLEAN_FIELDS:
+            lower = value.lower()
+            if lower in {"true", "1", "yes"}:
+                return True
+            if lower in {"false", "0", "no"}:
+                return False
+
+        if key in ARRAY_FIELDS:
+            if value.startswith("[") and value.endswith("]"):
+                try:
+                    parsed = json.loads(value)
+                    if isinstance(parsed, list):
+                        return [str(v).strip() for v in parsed if str(v).strip()]
+                except Exception:
+                    pass
+
+            if "," in value:
+                return [part.strip() for part in value.split(",") if part.strip()]
+
+        if key in INTEGER_FIELDS:
+            try:
+                return int(float(value))
+            except ValueError:
+                return value
+
+        if key in FLOAT_FIELDS:
+            try:
+                return float(value)
+            except ValueError:
+                return value
+
+        # generic bool fallback
+        lower = value.lower()
+        if lower == "true":
+            return True
+        if lower == "false":
+            return False
+
+    return value
+
+
+def clean_record(record: dict[str, Any]) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
+    for key, value in record.items():
+        if key is None:
+            continue
+        key = str(key).strip()
+        if not key:
+            continue
+        cleaned[key] = normalise_value(key, value)
+    return cleaned
+
+
+def load_csv(path: Path) -> list[dict[str, Any]]:
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        return [clean_record(row) for row in reader]
+
+
+def load_json(path: Path) -> list[dict[str, Any]]:
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    if not isinstance(data, list):
+        raise ValueError(f"{path.name} must contain a JSON list")
+
+    return [clean_record(row) for row in data if isinstance(row, dict)]
+
+
+def load_excel(path: Path) -> list[dict[str, Any]]:
+    wb = load_workbook(path, data_only=True)
+    ws = wb.active
+
+    # Guard against workbooks with no active sheet
+    if ws is None:
+        logger.warning("Excel file %s has no active sheet — skipping", path)
+        return []
+
+    rows = list(ws.iter_rows(values_only=True))
+    if not rows:
+        return []
+
+    headers = [str(h).strip() if h is not None else "" for h in rows[0]]
+    records: list[dict[str, Any]] = []
+
+    for row in rows[1:]:
+        raw = {}
+        for i, header in enumerate(headers):
+            if not header:
+                continue
+            raw[header] = row[i] if i < len(row) else None
+        records.append(clean_record(raw))
+
+    return records
+
+
+def load_records(path: Path) -> list[dict[str, Any]]:
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        return load_csv(path)
+    if suffix == ".json":
+        return load_json(path)
+    if suffix in {".xlsx", ".xlsm"}:
+        return load_excel(path)
+    raise ValueError(f"Unsupported file type: {suffix}")
+
+
+def seed_collection(collection_name: str, records: list[dict[str, Any]]) -> int:
+    db = get_db()
+    if not db:
+        raise RuntimeError("Database not connected")
+
+    id_field = ID_FIELD_BY_COLLECTION.get(collection_name)
+    inserted = 0
+
+    for record in records:
+        if not record:
+            continue
+
+        doc_id = record.get(id_field) if id_field else None
+        if doc_id:
+            db.collection(collection_name).document(str(doc_id)).set(record, merge=True)
+        else:
+            db.collection(collection_name).add(record)
+
+        inserted += 1
+
+    return inserted
+
+
+def seed_one_file(file_name: str, collection_name: str) -> int:
+    path = DATA_DIR / file_name
+    if not path.exists():
+        logger.warning("Skipped missing file: %s", path)
+        return 0
+
+    records = load_records(path)
+    logger.info("Loaded %d records from %s", len(records), file_name)
+
+    inserted = seed_collection(collection_name, records)
+    logger.info("Seeded %d records into %s", inserted, collection_name)
+    return inserted
+
+
+def main() -> None:
+    init_firebase()
+
+    total = 0
+    for file_name, collection_name in DATASETS.items():
+        try:
+            total += seed_one_file(file_name, collection_name)
+        except Exception as exc:
+            logger.error("Failed seeding %s -> %s: %s", file_name, collection_name, exc)
+
+    print(f"\nSeeding complete. Total documents processed: {total}")
+
+
+if __name__ == "__main__":
+    main()

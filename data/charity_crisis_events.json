@@ -1,0 +1,653 @@
+[
+  {
+    "id": "cce-001",
+    "charity_id": "ch-011",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "food",
+      "medical",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-002",
+    "charity_id": "ch-011",
+    "crisis_id": "ce-002",
+    "response_type": [
+      "food",
+      "medical",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-003",
+    "charity_id": "ch-011",
+    "crisis_id": "ce-006",
+    "response_type": [
+      "food",
+      "medical",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-004",
+    "charity_id": "ch-013",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "food",
+      "medical",
+      "education"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-005",
+    "charity_id": "ch-013",
+    "crisis_id": "ce-002",
+    "response_type": [
+      "food",
+      "medical",
+      "education"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-006",
+    "charity_id": "ch-013",
+    "crisis_id": "ce-007",
+    "response_type": [
+      "food",
+      "medical",
+      "education"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-007",
+    "charity_id": "ch-015",
+    "crisis_id": "ce-006",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-008",
+    "charity_id": "ch-015",
+    "crisis_id": "ce-010",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-009",
+    "charity_id": "ch-015",
+    "crisis_id": "ce-011",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-010",
+    "charity_id": "ch-016",
+    "crisis_id": "ce-006",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-011",
+    "charity_id": "ch-016",
+    "crisis_id": "ce-010",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-012",
+    "charity_id": "ch-016",
+    "crisis_id": "ce-013",
+    "response_type": [
+      "food"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-013",
+    "charity_id": "ch-022",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "food",
+      "medical",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-014",
+    "charity_id": "ch-022",
+    "crisis_id": "ce-006",
+    "response_type": [
+      "food",
+      "medical",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-015",
+    "charity_id": "ch-022",
+    "crisis_id": "ce-007",
+    "response_type": [
+      "food",
+      "medical",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-016",
+    "charity_id": "ch-022",
+    "crisis_id": "ce-010",
+    "response_type": [
+      "food",
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-017",
+    "charity_id": "ch-023",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-018",
+    "charity_id": "ch-023",
+    "crisis_id": "ce-011",
+    "response_type": [
+      "food",
+      "shelter",
+      "refugee"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-019",
+    "charity_id": "ch-025",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "medical",
+      "emergency"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-020",
+    "charity_id": "ch-025",
+    "crisis_id": "ce-011",
+    "response_type": [
+      "medical",
+      "emergency"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-021",
+    "charity_id": "ch-026",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "food",
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-022",
+    "charity_id": "ch-033",
+    "crisis_id": "ce-007",
+    "response_type": [
+      "medical",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-023",
+    "charity_id": "ch-034",
+    "crisis_id": "ce-015",
+    "response_type": [
+      "medical",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-024",
+    "charity_id": "ch-035",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "medical",
+      "food"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-025",
+    "charity_id": "ch-035",
+    "crisis_id": "ce-015",
+    "response_type": [
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-026",
+    "charity_id": "ch-036",
+    "crisis_id": "ce-015",
+    "response_type": [
+      "medical",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-027",
+    "charity_id": "ch-037",
+    "crisis_id": "ce-015",
+    "response_type": [
+      "medical",
+      "rescue"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-028",
+    "charity_id": "ch-038",
+    "crisis_id": "ce-015",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-029",
+    "charity_id": "ch-039",
+    "crisis_id": "ce-013",
+    "response_type": [
+      "food"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-030",
+    "charity_id": "ch-039",
+    "crisis_id": "ce-015",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-031",
+    "charity_id": "ch-040",
+    "crisis_id": "ce-013",
+    "response_type": [
+      "food",
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-032",
+    "charity_id": "ch-040",
+    "crisis_id": "ce-012",
+    "response_type": [
+      "food",
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-033",
+    "charity_id": "ch-041",
+    "crisis_id": "ce-013",
+    "response_type": [
+      "health"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-034",
+    "charity_id": "ch-041",
+    "crisis_id": "ce-012",
+    "response_type": [
+      "health"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-035",
+    "charity_id": "ch-043",
+    "crisis_id": "ce-013",
+    "response_type": [
+      "food",
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-036",
+    "charity_id": "ch-044",
+    "crisis_id": "ce-012",
+    "response_type": [
+      "food",
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-037",
+    "charity_id": "ch-044",
+    "crisis_id": "ce-013",
+    "response_type": [
+      "food"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-038",
+    "charity_id": "ch-046",
+    "crisis_id": "ce-006",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-039",
+    "charity_id": "ch-046",
+    "crisis_id": "ce-012",
+    "response_type": [
+      "food"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-040",
+    "charity_id": "ch-046",
+    "crisis_id": "ce-013",
+    "response_type": [
+      "food"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-041",
+    "charity_id": "ch-047",
+    "crisis_id": "ce-013",
+    "response_type": [
+      "food",
+      "nutrition"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-042",
+    "charity_id": "ch-047",
+    "crisis_id": "ce-007",
+    "response_type": [
+      "food",
+      "nutrition"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-043",
+    "charity_id": "ch-049",
+    "crisis_id": "ce-015",
+    "response_type": [
+      "medical",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-044",
+    "charity_id": "ch-051",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "food",
+      "medical",
+      "education"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-045",
+    "charity_id": "ch-051",
+    "crisis_id": "ce-002",
+    "response_type": [
+      "food",
+      "medical",
+      "education"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-046",
+    "charity_id": "ch-051",
+    "crisis_id": "ce-006",
+    "response_type": [
+      "food",
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-047",
+    "charity_id": "ch-051",
+    "crisis_id": "ce-007",
+    "response_type": [
+      "food",
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-048",
+    "charity_id": "ch-052",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "food",
+      "shelter",
+      "legal"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-049",
+    "charity_id": "ch-052",
+    "crisis_id": "ce-002",
+    "response_type": [
+      "food",
+      "shelter",
+      "legal"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-050",
+    "charity_id": "ch-052",
+    "crisis_id": "ce-006",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-051",
+    "charity_id": "ch-052",
+    "crisis_id": "ce-011",
+    "response_type": [
+      "food",
+      "shelter",
+      "refugee"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-052",
+    "charity_id": "ch-054",
+    "crisis_id": "ce-002",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-053",
+    "charity_id": "ch-054",
+    "crisis_id": "ce-007",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-054",
+    "charity_id": "ch-055",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-055",
+    "charity_id": "ch-055",
+    "crisis_id": "ce-002",
+    "response_type": [
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-056",
+    "charity_id": "ch-056",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "food",
+      "cash"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-057",
+    "charity_id": "ch-056",
+    "crisis_id": "ce-002",
+    "response_type": [
+      "food",
+      "cash"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-058",
+    "charity_id": "ch-056",
+    "crisis_id": "ce-011",
+    "response_type": [
+      "food",
+      "cash"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-059",
+    "charity_id": "ch-059",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "food",
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-060",
+    "charity_id": "ch-059",
+    "crisis_id": "ce-006",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-061",
+    "charity_id": "ch-059",
+    "crisis_id": "ce-007",
+    "response_type": [
+      "food",
+      "shelter"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-062",
+    "charity_id": "ch-060",
+    "crisis_id": "ce-001",
+    "response_type": [
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-063",
+    "charity_id": "ch-060",
+    "crisis_id": "ce-006",
+    "response_type": [
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-064",
+    "charity_id": "ch-060",
+    "crisis_id": "ce-010",
+    "response_type": [
+      "medical"
+    ],
+    "is_active": true
+  },
+  {
+    "id": "cce-065",
+    "charity_id": "ch-060",
+    "crisis_id": "ce-015",
+    "response_type": [
+      "medical"
+    ],
+    "is_active": true
+  }
+]

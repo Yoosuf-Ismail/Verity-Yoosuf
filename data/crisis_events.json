@@ -1,0 +1,234 @@
+[
+  {
+    "crisis_id": "ce-001",
+    "title": "Gaza-Israel Conflict 2023",
+    "country_id": "ps",
+    "affected_countries": [
+      "ps",
+      "il",
+      "lb",
+      "jo",
+      "eg"
+    ],
+    "status": "active",
+    "start_date": "2023-10-07",
+    "severity": "Critical",
+    "crisis_type": "conflict",
+    "description": "Hamas-led attack on Israel on 7 October 2023 triggered large-scale Israeli military operations in Gaza. Over 46000 Palestinians killed and 2.3 million displaced. Largest humanitarian crisis in the Middle East in decades.",
+    "keywords": [
+      "gaza",
+      "palestine",
+      "hamas",
+      "israel",
+      "war",
+      "conflict",
+      "humanitarian"
+    ],
+    "latitude": 31.3547,
+    "longitude": 34.3088,
+    "donation_scam_count": 0
+  },
+  {
+    "crisis_id": "ce-002",
+    "title": "Ukraine War 2022",
+    "country_id": "ua",
+    "affected_countries": [
+      "ua",
+      "pl",
+      "md",
+      "de",
+      "sk"
+    ],
+    "status": "active",
+    "start_date": "2022-02-24",
+    "severity": "Critical",
+    "crisis_type": "conflict",
+    "description": "Full-scale Russian military invasion of Ukraine launched 24 February 2022. 6.7 million Ukrainians displaced abroad and 3.7 million internally displaced. Largest European conflict since World War II.",
+    "keywords": [
+      "ukraine",
+      "war",
+      "invasion",
+      "kyiv",
+      "russia",
+      "conflict",
+      "humanitarian"
+    ],
+    "latitude": 48.3794,
+    "longitude": 31.1656,
+    "donation_scam_count": 0
+  },
+  {
+    "crisis_id": "ce-006",
+    "title": "Sudan Conflict 2023",
+    "country_id": "sd",
+    "affected_countries": [
+      "sd",
+      "et",
+      "eg",
+      "ss"
+    ],
+    "status": "active",
+    "start_date": "2023-04-15",
+    "severity": "Critical",
+    "crisis_type": "conflict",
+    "description": "Armed conflict between the Sudanese Armed Forces and Rapid Support Forces erupted in Khartoum on 15 April 2023. Over 12 million displaced making it the world largest displacement crisis. 25 million facing acute hunger.",
+    "keywords": [
+      "sudan",
+      "khartoum",
+      "conflict",
+      "war",
+      "displacement",
+      "famine"
+    ],
+    "latitude": 15.5007,
+    "longitude": 32.5599,
+    "donation_scam_count": 0
+  },
+  {
+    "crisis_id": "ce-007",
+    "title": "Afghanistan Humanitarian Crisis 2021",
+    "country_id": "af",
+    "affected_countries": [
+      "af"
+    ],
+    "status": "active",
+    "start_date": "2021-08-15",
+    "severity": "Critical",
+    "crisis_type": "conflict",
+    "description": "Taliban seizure of power in Afghanistan on 15 August 2021 following US military withdrawal. 23 million people facing acute hunger. GDP fell 20 percent. Women barred from education and employment.",
+    "keywords": [
+      "afghanistan",
+      "taliban",
+      "kabul",
+      "crisis",
+      "humanitarian",
+      "displacement"
+    ],
+    "latitude": 33.9391,
+    "longitude": 67.71,
+    "donation_scam_count": 0
+  },
+  {
+    "crisis_id": "ce-010",
+    "title": "Yemen Humanitarian Crisis",
+    "country_id": "ye",
+    "affected_countries": [
+      "ye"
+    ],
+    "status": "active",
+    "start_date": "2015-03-26",
+    "severity": "Critical",
+    "crisis_type": "conflict",
+    "description": "Civil war in Yemen began March 2015. Over 21 million people in need of humanitarian assistance. Described by the UN as one of the world worst humanitarian crises.",
+    "keywords": [
+      "yemen",
+      "war",
+      "conflict",
+      "famine",
+      "humanitarian",
+      "displacement"
+    ],
+    "latitude": 15.5527,
+    "longitude": 48.5164,
+    "donation_scam_count": 0
+  },
+  {
+    "crisis_id": "ce-011",
+    "title": "Syria Humanitarian Crisis",
+    "country_id": "sy",
+    "affected_countries": [
+      "sy",
+      "lb",
+      "jo",
+      "tr"
+    ],
+    "status": "active",
+    "start_date": "2011-03-15",
+    "severity": "Critical",
+    "crisis_type": "conflict",
+    "description": "Syrian civil war began March 2011. 70 percent of population in need of humanitarian assistance. Over 6 million Syrian refugees worldwide and 6.9 million internally displaced.",
+    "keywords": [
+      "syria",
+      "war",
+      "conflict",
+      "displacement",
+      "refugee",
+      "humanitarian"
+    ],
+    "latitude": 34.8021,
+    "longitude": 38.9968,
+    "donation_scam_count": 0
+  },
+  {
+    "crisis_id": "ce-012",
+    "title": "Ethiopia Tigray Crisis",
+    "country_id": "et",
+    "affected_countries": [
+      "et"
+    ],
+    "status": "active",
+    "start_date": "2020-11-04",
+    "severity": "Critical",
+    "crisis_type": "conflict",
+    "description": "Armed conflict in Ethiopia Tigray region began November 2020. Famine conditions and mass atrocities reported. 5.5 million people in need of humanitarian assistance.",
+    "keywords": [
+      "ethiopia",
+      "tigray",
+      "conflict",
+      "famine",
+      "humanitarian",
+      "displacement"
+    ],
+    "latitude": 14.0323,
+    "longitude": 38.759,
+    "donation_scam_count": 0
+  },
+  {
+    "crisis_id": "ce-013",
+    "title": "Somalia Drought and Famine",
+    "country_id": "so",
+    "affected_countries": [
+      "so"
+    ],
+    "status": "active",
+    "start_date": "2022-05-01",
+    "severity": "Critical",
+    "crisis_type": "famine",
+    "description": "Severe drought affected Somalia since 2022 driven by five consecutive failed rainy seasons. Over 8 million people facing food insecurity.",
+    "keywords": [
+      "somalia",
+      "drought",
+      "famine",
+      "hunger",
+      "displacement"
+    ],
+    "latitude": 5.1521,
+    "longitude": 46.1996,
+    "donation_scam_count": 0
+  },
+  {
+    "crisis_id": "ce-015",
+    "title": "Myanmar Humanitarian Crisis",
+    "country_id": "mm",
+    "affected_countries": [
+      "mm",
+      "th",
+      "bd"
+    ],
+    "status": "active",
+    "start_date": "2021-02-01",
+    "severity": "Critical",
+    "crisis_type": "conflict",
+    "description": "Military coup in Myanmar on 1 February 2021. Ongoing conflict displacing millions. 18.6 million people in need of humanitarian assistance. 2 million internally displaced.",
+    "keywords": [
+      "myanmar",
+      "coup",
+      "conflict",
+      "displacement",
+      "humanitarian"
+    ],
+    "latitude": 21.9162,
+    "longitude": 95.956,
+    "donation_scam_count": 0
+  }
+]

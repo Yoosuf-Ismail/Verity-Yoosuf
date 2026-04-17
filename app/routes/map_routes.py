@@ -75,10 +75,12 @@ def get_map_data():
             country_name = country.get("name", "")
 
             raw_affected = crisis_data.get("affected_countries", "")
-            affected_countries = (
-                [c.strip() for c in raw_affected.split(",") if c.strip()]
-                if raw_affected else []
-            )
+            if isinstance(raw_affected, list):
+                 affected_countries = [str(c).strip() for c in raw_affected if str(c).strip()]
+            elif isinstance(raw_affected, str) and raw_affected:
+                affected_countries = [c.strip() for c in raw_affected.split(",") if c.strip()]
+            else:
+                    affected_countries = []
 
             points.append({
                 "scan_id": doc.id,
@@ -122,10 +124,12 @@ def get_crisis_pins():
             country_id = crisis.get("country_id", "")
 
             raw_affected = crisis.get("affected_countries", "")
-            affected_countries = (
-                [c.strip() for c in raw_affected.split(",") if c.strip()]
-                if raw_affected else []
-            )
+            if isinstance(raw_affected, list):
+                affected_countries = [str(c).strip() for c in raw_affected if str(c).strip()]
+            elif isinstance(raw_affected, str) and raw_affected:
+                affected_countries = [c.strip() for c in raw_affected.split(",") if c.strip()]
+            else:
+                affected_countries = []
 
             primary_country = all_countries.get(country_id, {})
             primary_country_name = primary_country.get("name", country_id)
@@ -159,5 +163,5 @@ def get_crisis_pins():
         return jsonify(pins), 200
 
     except Exception as exc:
-        logger.error("get_crisis_pins error: %s", exc)
+        logger.error("get_crisis_pins error: %s", exc, exc_info=True)
         return jsonify({"error": "Could not load crisis pins. Please try again."}), 500

@@ -1,0 +1,184 @@
+[
+  {
+    "country_id": "lb",
+    "name": "Lebanon",
+    "region": "Middle East and North Africa",
+    "latitude": 33.8547,
+    "longitude": 35.8623
+  },
+  {
+    "country_id": "jo",
+    "name": "Jordan",
+    "region": "Middle East and North Africa",
+    "latitude": 30.5852,
+    "longitude": 36.2384
+  },
+  {
+    "country_id": "et",
+    "name": "Ethiopia",
+    "region": "Sub-Saharan Africa",
+    "latitude": 9.145,
+    "longitude": 40.4897
+  },
+  {
+    "country_id": "pk",
+    "name": "Pakistan",
+    "region": "South Asia",
+    "latitude": 30.3753,
+    "longitude": 69.3451
+  },
+  {
+    "country_id": "mm",
+    "name": "Myanmar",
+    "region": "Southeast Asia and Oceania",
+    "latitude": 21.9162,
+    "longitude": 95.956
+  },
+  {
+    "country_id": "gb",
+    "name": "United Kingdom",
+    "region": "UK and Europe",
+    "latitude": 55.3781,
+    "longitude": -3.436
+  },
+  {
+    "country_id": "ie",
+    "name": "Ireland",
+    "region": "UK and Europe",
+    "latitude": 53.1424,
+    "longitude": -7.6921
+  },
+  {
+    "country_id": "ch",
+    "name": "Switzerland",
+    "region": "International",
+    "latitude": 46.8182,
+    "longitude": 8.2275
+  },
+  {
+    "country_id": "us",
+    "name": "United States",
+    "region": "North America",
+    "latitude": 37.0902,
+    "longitude": -95.7129
+  },
+  {
+    "country_id": "bd",
+    "name": "Bangladesh",
+    "region": "South Asia",
+    "latitude": 23.685,
+    "longitude": 90.3563
+  },
+  {
+    "country_id": "my",
+    "name": "Malaysia",
+    "region": "Southeast Asia and Oceania",
+    "latitude": 4.2105,
+    "longitude": 101.9758
+  },
+  {
+    "country_id": "ph",
+    "name": "Philippines",
+    "region": "Southeast Asia and Oceania",
+    "latitude": 12.8797,
+    "longitude": 121.774
+  },
+  {
+    "country_id": "au",
+    "name": "Australia",
+    "region": "Southeast Asia and Oceania",
+    "latitude": -25.2744,
+    "longitude": 133.7751
+  },
+  {
+    "country_id": "ke",
+    "name": "Kenya",
+    "region": "Sub-Saharan Africa",
+    "latitude": -0.0236,
+    "longitude": 37.9062
+  },
+  {
+    "country_id": "ng",
+    "name": "Nigeria",
+    "region": "Sub-Saharan Africa",
+    "latitude": 9.082,
+    "longitude": 8.6753
+  },
+  {
+    "country_id": "mx",
+    "name": "Mexico",
+    "region": "Latin America and Caribbean",
+    "latitude": 23.6345,
+    "longitude": -102.5528
+  },
+  {
+    "country_id": "co",
+    "name": "Colombia",
+    "region": "Latin America and Caribbean",
+    "latitude": 4.5709,
+    "longitude": -74.2973
+  },
+  {
+    "country_id": "so",
+    "name": "Somalia",
+    "region": "Sub-Saharan Africa",
+    "latitude": 5.1521,
+    "longitude": 46.1996
+  },
+  {
+    "country_id": "af",
+    "name": "Afghanistan",
+    "region": "South Asia",
+    "latitude": 33.9391,
+    "longitude": 67.71
+  },
+  {
+    "country_id": "sy",
+    "name": "Syria",
+    "region": "Middle East and North Africa",
+    "latitude": 34.8021,
+    "longitude": 38.9968
+  },
+  {
+    "country_id": "ps",
+    "name": "Palestine",
+    "region": "Middle East and North Africa",
+    "latitude": 31.9522,
+    "longitude": 35.2332
+  },
+  {
+    "country_id": "ye",
+    "name": "Yemen",
+    "region": "Middle East and North Africa",
+    "latitude": 15.5527,
+    "longitude": 48.5164
+  },
+  {
+    "country_id": "ua",
+    "name": "Ukraine",
+    "region": "Eastern Europe",
+    "latitude": 48.3794,
+    "longitude": 31.1656
+  },
+  {
+    "country_id": "sd",
+    "name": "Sudan",
+    "region": "Sub-Saharan Africa",
+    "latitude": 12.8628,
+    "longitude": 30.2176
+  },
+  {
+    "country_id": "lk",
+    "name": "Sri Lanka",
+    "region": "South Asia",
+    "latitude": 7.8731,
+    "longitude": 80.7718
+  },
+  {
+    "country_id": "qa",
+    "name": "Qatar",
+    "region": "Middle East and North Africa",
+    "latitude": 25.3548,
+    "longitude": 51.1839
+  }
+]

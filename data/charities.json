@@ -1,0 +1,733 @@
+[
+  {
+    "charity_id": "ch-011",
+    "name": "British Red Cross",
+    "domain": "redcross.org.uk",
+    "registration_number": 220949,
+    "email": "contactus@redcross.org.uk",
+    "website": "https://www.redcross.org.uk",
+    "country_id": "gb",
+    "region": "UK and Europe",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Charity Commission UK",
+    "description": "UK humanitarian organisation providing emergency response and disaster relief worldwide"
+  },
+  {
+    "charity_id": "ch-012",
+    "name": "Oxfam GB",
+    "domain": "oxfam.org.uk",
+    "registration_number": 202918,
+    "email": "heretohelp@oxfam.org.uk",
+    "website": "https://www.oxfam.org.uk",
+    "country_id": "gb",
+    "region": "UK and Europe",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "famine"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Charity Commission UK",
+    "description": "UK charity working to overcome poverty and suffering worldwide through emergency relief and development"
+  },
+  {
+    "charity_id": "ch-013",
+    "name": "Save the Children UK",
+    "domain": "savethechildren.org.uk",
+    "registration_number": 1076822,
+    "email": "info@savethechildren.org",
+    "website": "https://www.savethechildren.org.uk",
+    "country_id": "gb",
+    "region": "UK and Europe",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Charity Commission UK",
+    "description": "UK charity dedicated to improving the lives of children affected by conflict and natural disasters"
+  },
+  {
+    "charity_id": "ch-015",
+    "name": "Christian Aid",
+    "domain": "christianaid.org.uk",
+    "registration_number": 1105851,
+    "email": "info@christian-aid.org",
+    "website": "https://www.christianaid.org.uk",
+    "country_id": "gb",
+    "region": "UK and Europe",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "famine"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Charity Commission UK",
+    "description": "UK charity working to end poverty worldwide through emergency relief and sustainable development"
+  },
+  {
+    "charity_id": "ch-016",
+    "name": "Catholic Agency for Overseas Development",
+    "domain": "cafod.org.uk",
+    "registration_number": 1160384,
+    "email": "cafod@cafod.org.uk",
+    "website": "https://www.cafod.org.uk",
+    "country_id": "gb",
+    "region": "UK and Europe",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "famine"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Charity Commission UK",
+    "description": "Catholic Agency for Overseas Development providing humanitarian aid and emergency relief worldwide"
+  },
+  {
+    "charity_id": "ch-018",
+    "name": "Tearfund",
+    "domain": "tearfund.org",
+    "registration_number": 265464,
+    "email": "legal@tearfund.org",
+    "website": "https://www.tearfund.org",
+    "country_id": "gb",
+    "region": "UK and Europe",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "famine"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Charity Commission UK",
+    "description": "UK Christian relief and development agency working with communities in poverty worldwide"
+  },
+  {
+    "charity_id": "ch-019",
+    "name": "Qatar Charity",
+    "domain": "qcharity.org",
+    "registration_number": 1006100,
+    "email": "info@qcharity.org",
+    "website": "https://www.qcharity.org",
+    "country_id": "qa",
+    "region": "Middle East and North Africa",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "famine"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Charity website",
+    "description": "Qatar-based international humanitarian organisation providing relief to communities affected by conflict and disaster"
+  },
+  {
+    "charity_id": "ch-021",
+    "name": "Human Appeal",
+    "domain": "humanappeal.org.uk",
+    "registration_number": 1154288,
+    "email": "customercare@humanappeal.org.uk",
+    "website": "https://www.humanappeal.org.uk",
+    "country_id": "gb",
+    "region": "Middle East and North Africa",
+    "verified": true,
+    "crisis_types": [
+      "conflict",
+      "natural disaster",
+      "famine"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Charity Commission UK",
+    "description": "UK humanitarian organisation providing emergency relief and development aid to communities in crisis"
+  },
+  {
+    "charity_id": "ch-022",
+    "name": "Islamic Relief Worldwide",
+    "domain": "islamicrelief.org",
+    "registration_number": 328158,
+    "email": "IRWTrustees@irworldwide.org",
+    "website": "https://www.islamicrelief.org",
+    "country_id": "gb",
+    "region": "International",
+    "verified": true,
+    "crisis_types": [
+      "conflict",
+      "natural disaster"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Charity Commission UK",
+    "description": "International humanitarian organisation providing emergency relief and development aid regardless of race or religion"
+  },
+  {
+    "charity_id": "ch-023",
+    "name": "Jordan Hashemite Charity Organisation",
+    "domain": "jhco.org.jo",
+    "registration_number": null,
+    "email": "info@jhco.org.jo",
+    "website": "https://www.jhco.org.jo",
+    "country_id": "jo",
+    "region": "Middle East and North Africa",
+    "verified": true,
+    "crisis_types": [
+      "conflict",
+      "refugee crisis"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Official Jordanian charity coordinating humanitarian aid and relief for refugees and displaced communities"
+  },
+  {
+    "charity_id": "ch-024",
+    "name": "Palestine Red Crescent Society",
+    "domain": "palestinercs.org",
+    "registration_number": null,
+    "email": "info@palestinercs.org",
+    "website": "https://www.palestinercs.org",
+    "country_id": "ps",
+    "region": "Middle East and North Africa",
+    "verified": true,
+    "crisis_types": [
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Palestinian humanitarian organisation providing emergency medical and social services in conflict zones"
+  },
+  {
+    "charity_id": "ch-025",
+    "name": "Lebanon Red Cross",
+    "domain": "redcross.org.lb",
+    "registration_number": null,
+    "email": "fundraising@redcross.org.lb",
+    "website": "https://www.redcross.org.lb",
+    "country_id": "lb",
+    "region": "Middle East and North Africa",
+    "verified": true,
+    "crisis_types": [
+      "conflict",
+      "natural disaster",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Lebanese humanitarian organisation providing emergency medical care and social services to communities in crisis"
+  },
+  {
+    "charity_id": "ch-026",
+    "name": "Anera",
+    "domain": "anera.org",
+    "registration_number": "52-0882226",
+    "email": "anera@anera.org",
+    "website": "https://www.anera.org",
+    "country_id": "us",
+    "region": "Middle East and North Africa",
+    "verified": true,
+    "crisis_types": [
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "IRS USA",
+    "description": "US non-profit delivering humanitarian aid and long-term development programmes across the Middle East"
+  },
+  {
+    "charity_id": "ch-027",
+    "name": "Sri Lanka Red Cross",
+    "domain": "redcross.lk",
+    "registration_number": null,
+    "email": "info@redcross.lk",
+    "website": "https://www.redcross.lk",
+    "country_id": "lk",
+    "region": "South Asia",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Sri Lankan humanitarian organisation providing emergency disaster relief and health services"
+  },
+  {
+    "charity_id": "ch-028",
+    "name": "BRAC Bangladesh",
+    "domain": "brac.net",
+    "registration_number": null,
+    "email": "info@brac.net",
+    "website": "https://www.brac.net",
+    "country_id": "bd",
+    "region": "South Asia",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Charity website",
+    "description": "Bangladeshi development organisation providing disaster relief and emergency response across Bangladesh"
+  },
+  {
+    "charity_id": "ch-033",
+    "name": "Pakistan Red Crescent",
+    "domain": "prcs.org.pk",
+    "registration_number": null,
+    "email": "info@prcs.org.pk",
+    "website": "https://www.prcs.org.pk",
+    "country_id": "pk",
+    "region": "South Asia",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Pakistani humanitarian organisation providing emergency disaster relief and health services across Pakistan"
+  },
+  {
+    "charity_id": "ch-034",
+    "name": "Bangladesh Red Crescent",
+    "domain": "bdrcs.org",
+    "registration_number": null,
+    "email": "info@bdrcs.org",
+    "website": "https://www.bdrcs.org",
+    "country_id": "bd",
+    "region": "South Asia",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Bangladeshi humanitarian organisation providing disaster relief and emergency health services across Bangladesh"
+  },
+  {
+    "charity_id": "ch-035",
+    "name": "Mercy Malaysia",
+    "domain": "mercy.org.my",
+    "registration_number": "PPM-020-14-16091999",
+    "email": "info@mercy.org.my",
+    "website": "https://www.mercy.org.my",
+    "country_id": "my",
+    "region": "Southeast Asia and Oceania",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Malaysia ROS - verify at ros.gov.my",
+    "description": "Malaysian medical relief organisation providing emergency humanitarian assistance in disaster and conflict zones"
+  },
+  {
+    "charity_id": "ch-036",
+    "name": "Myanmar Red Cross Headquaters",
+    "domain": "mrcs.org.mm",
+    "registration_number": null,
+    "email": "info@mrcs.org.mm",
+    "website": "https://www.mrcs.org.mm",
+    "country_id": "mm",
+    "region": "Southeast Asia and Oceania",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Myanmar humanitarian organisation providing disaster relief emergency response and community health services"
+  },
+  {
+    "charity_id": "ch-037",
+    "name": "Philippine Red Cross",
+    "domain": "redcross.org.ph",
+    "registration_number": null,
+    "email": "fundgeneration@redcross.org.ph",
+    "website": "https://www.redcross.org.ph",
+    "country_id": "ph",
+    "region": "Southeast Asia and Oceania",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Philippine humanitarian organisation providing disaster relief emergency response and blood donation services"
+  },
+  {
+    "charity_id": "ch-038",
+    "name": "ADRA Australia",
+    "domain": "adra.org.au",
+    "registration_number": 28393825083,
+    "email": "info@adra.org.au",
+    "website": "https://www.adra.org.au",
+    "country_id": "au",
+    "region": "Southeast Asia and Oceania",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ACNC Australia - verify at acnc.gov.au",
+    "description": "Adventist Development and Relief Agency providing emergency humanitarian assistance across Asia Pacific and beyond"
+  },
+  {
+    "charity_id": "ch-039",
+    "name": "Caritas Australia Limited",
+    "domain": "caritas.org.au",
+    "registration_number": 90970605069,
+    "email": "questions@caritas.org.au",
+    "website": "https://www.caritas.org.au",
+    "country_id": "au",
+    "region": "Southeast Asia and Oceania",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "famine"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ACNC Australia - verify at acnc.gov.au",
+    "description": "Australian Catholic agency providing international development programmes and emergency humanitarian relief worldwide"
+  },
+  {
+    "charity_id": "ch-040",
+    "name": "Kenya Red Cross",
+    "domain": "redcross.or.ke",
+    "registration_number": null,
+    "email": "info@redcross.or.ke",
+    "website": "https://www.redcross.or.ke",
+    "country_id": "ke",
+    "region": "Sub-Saharan Africa",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Kenyan humanitarian organisation providing disaster relief emergency response and community health services"
+  },
+  {
+    "charity_id": "ch-041",
+    "name": "Amref Health Africa",
+    "domain": "amref.org",
+    "registration_number": null,
+    "email": "info@amref.org",
+    "website": "https://www.amref.org",
+    "country_id": "ke",
+    "region": "Sub-Saharan Africa",
+    "verified": true,
+    "crisis_types": [
+      "health emergency",
+      "natural disaster"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Kenya NGO Coordination Board",
+    "description": "African health development organisation working to improve health outcomes across sub-Saharan Africa"
+  },
+  {
+    "charity_id": "ch-043",
+    "name": "Nigeria Red Cross",
+    "domain": "redcrossnigeria.org",
+    "registration_number": null,
+    "email": "info@redcrossnigeria.org",
+    "website": "https://www.redcrossnigeria.org",
+    "country_id": "ng",
+    "region": "Sub-Saharan Africa",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "health emergency",
+      "conflict"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Nigerian humanitarian organisation providing emergency disaster relief and health services across Nigeria"
+  },
+  {
+    "charity_id": "ch-044",
+    "name": "Ethiopia Red Cross",
+    "domain": "ercs.et",
+    "registration_number": null,
+    "email": "ercsinfo@redcrosseth.org",
+    "website": "https://www.ercs.et",
+    "country_id": "et",
+    "region": "Sub-Saharan Africa",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "famine",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Ethiopian humanitarian organisation providing disaster relief famine response and emergency health services"
+  },
+  {
+    "charity_id": "ch-046",
+    "name": "Concern Worldwide",
+    "domain": "concern.net",
+    "registration_number": 20009090,
+    "email": "info@concern.net",
+    "website": "https://www.concern.net",
+    "country_id": "ie",
+    "region": "Sub-Saharan Africa",
+    "verified": true,
+    "crisis_types": [
+      "famine",
+      "natural disaster",
+      "conflict"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "Charities Regulator Ireland - verify at charitiesregulator.ie",
+    "description": "Irish humanitarian organisation working to permanently end extreme poverty through emergency relief and development"
+  },
+  {
+    "charity_id": "ch-047",
+    "name": "Action Against Hunger",
+    "domain": "actionagainsthunger.org",
+    "registration_number": "13-3327220",
+    "email": "info@actionagainsthunger.org",
+    "website": "https://www.actionagainsthunger.org",
+    "country_id": "us",
+    "region": "Sub-Saharan Africa",
+    "verified": true,
+    "crisis_types": [
+      "famine",
+      "natural disaster",
+      "conflict"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "IRS USA - verify at apps.irs.gov/app/eos",
+    "description": "International humanitarian organisation committed to ending world hunger through emergency nutrition and food security programmes"
+  },
+  {
+    "charity_id": "ch-048",
+    "name": "Cruz Roja Mexicana",
+    "domain": "cruzrojamexicana.org.mx",
+    "registration_number": null,
+    "email": "donativos@cruzojamexicana.org.mx",
+    "website": "https://www.cruzrojamexicana.org.mx",
+    "country_id": "mx",
+    "region": "Latin America and Caribbean",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Mexican Red Cross providing emergency humanitarian assistance disaster relief and health services across Mexico"
+  },
+  {
+    "charity_id": "ch-049",
+    "name": "Cruz Roja Colombiana",
+    "domain": "cruzrojacolombiana.org",
+    "registration_number": null,
+    "email": "calidadbns@cruzrojacolombiana.org",
+    "website": "https://www.cruzrojacolombiana.org",
+    "country_id": "co",
+    "region": "Latin America and Caribbean",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "ICRC Recognition",
+    "description": "Colombian Red Cross providing emergency humanitarian assistance disaster relief and health services across Colombia"
+  },
+  {
+    "charity_id": "ch-051",
+    "name": "UNICEF USA Impact Fund for Children Inc",
+    "domain": "unicefusa.org",
+    "registration_number": "20-3287404",
+    "email": "info@unicefusa.org",
+    "website": "https://www.unicefusa.org",
+    "country_id": "us",
+    "region": "North America",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "IRS USA - verify at apps.irs.gov/app/eos",
+    "description": "US Fund for UNICEF supporting emergency relief education and health programmes for children in crisis worldwide"
+  },
+  {
+    "charity_id": "ch-052",
+    "name": "International Rescue Committee Inc",
+    "domain": "rescue.org",
+    "registration_number": "13-5660870",
+    "email": "DonorServices@Rescue.org",
+    "website": "https://www.rescue.org",
+    "country_id": "us",
+    "region": "North America",
+    "verified": true,
+    "crisis_types": [
+      "conflict",
+      "refugee crisis"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "IRS USA - verify at apps.irs.gov/app/eos",
+    "description": "US humanitarian organisation providing emergency relief and long-term assistance to refugees and displaced communities worldwide"
+  },
+  {
+    "charity_id": "ch-054",
+    "name": "World Vision",
+    "domain": "worldvision.org",
+    "registration_number": "95-1922279",
+    "email": "info@worldvision.org",
+    "website": "https://www.worldvision.org",
+    "country_id": "us",
+    "region": "North America",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "health emergency"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "IRS USA - verify at apps.irs.gov/app/eos",
+    "description": "US Christian humanitarian organisation providing emergency relief and development assistance to children and communities in crisis"
+  },
+  {
+    "charity_id": "ch-055",
+    "name": "Direct Relief",
+    "domain": "directrelief.org",
+    "registration_number": "95-1831116",
+    "email": null,
+    "website": "https://www.directrelief.org",
+    "country_id": "us",
+    "region": "North America",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "health emergency",
+      "conflict"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "IRS USA - verify at apps.irs.gov/app/eos",
+    "description": "US humanitarian organisation providing emergency medical assistance and disaster relief to communities in need worldwide"
+  },
+  {
+    "charity_id": "ch-056",
+    "name": "Mercy Corps",
+    "domain": "mercycorps.org",
+    "registration_number": "91-1148123",
+    "email": "monthlygiving@mercycorps.org",
+    "website": "https://www.mercycorps.org",
+    "country_id": "us",
+    "region": "North America",
+    "verified": true,
+    "crisis_types": [
+      "natural disaster",
+      "conflict",
+      "famine"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "IRS USA - verify at apps.irs.gov/app/eos",
+    "description": "US humanitarian organisation helping communities survive and rebuild after conflict natural disasters and economic collapse"
+  },
+  {
+    "charity_id": "ch-059",
+    "name": "Islamic Relief USA",
+    "domain": "irusa.org",
+    "registration_number": "95-4453134",
+    "email": "donorcare@irusa.org",
+    "website": "https://www.irusa.org",
+    "country_id": "us",
+    "region": "North America",
+    "verified": true,
+    "crisis_types": [
+      "conflict",
+      "natural disaster",
+      "famine"
+    ],
+    "parent_charity_id": null,
+    "is_primary": false,
+    "verified_by": "IRS USA - verify at apps.irs.gov/app/eos",
+    "description": "US-based humanitarian organisation providing emergency relief to communities affected by conflict and natural disasters"
+  },
+  {
+    "charity_id": "ch-060",
+    "name": "Doctors Without Borders USA",
+    "domain": "doctorswithoutborders.org",
+    "registration_number": "13-3433452",
+    "email": "inquiries@newyork.msf.org",
+    "website": "https://www.doctorswithoutborders.org",
+    "country_id": "us",
+    "region": "North America",
+    "verified": true,
+    "crisis_types": [
+      "conflict",
+      "health emergency",
+      "natural disaster"
+    ],
+    "parent_charity_id": null,
+    "is_primary": true,
+    "verified_by": "IRS USA - verify at apps.irs.gov/app/eos",
+    "description": "US branch of MSF providing independent emergency medical care to people affected by conflict natural disasters and epidemics worldwide"
+  }
+]

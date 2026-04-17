@@ -68,6 +68,35 @@ def promote_user(**kwargs):
     }), 200
 
 
+@admin_bp.route("/admin/users/demote", methods=["POST"])
+@_admin_required
+def demote_user(**kwargs):
+    data = request.get_json() or {}
+    user_id = data.get("user_id")
+
+    if not user_id:
+        return jsonify({"error": "user_id is required"}), 400
+
+    if user_id == kwargs["current_user_id"]:
+        return jsonify({"error": "You cannot demote your own account"}), 400
+
+    success = update_user(user_id, {"role": "user"})
+    if not success:
+        return jsonify({"error": "Could not demote user"}), 500
+
+    logger.info(
+        "Admin demoted user: target_user_id=%s by user_id=%s username=%s",
+        user_id,
+        kwargs["current_user_id"],
+        kwargs["current_username"],
+    )
+
+    return jsonify({
+        "message": "User demoted to normal user successfully",
+        "user_id": user_id,
+    }), 200
+
+
 @admin_bp.route("/admin/crisis", methods=["POST"])
 @_admin_required
 def create_crisis(**kwargs):
@@ -100,8 +129,8 @@ def create_crisis(**kwargs):
         "country_id": data["country_id"],
         "latitude": data.get("latitude"),
         "longitude": data.get("longitude"),
-        "keywords": data.get("keywords", ""),
-        "affected_countries": data.get("affected_countries", ""),
+        "keywords": data.get("keywords", []),
+        "affected_countries": data.get("affected_countries", []),
         "donation_scam_count": 0,
         "created_at": now,
         "updated_at": now,
@@ -109,6 +138,10 @@ def create_crisis(**kwargs):
 
     _ts, doc_ref = db.collection("crisis_events").add(crisis)
     crisis_id = doc_ref.id
+
+    # Invalidate crisis cache so new crisis is detected in future scans immediately
+    from app.services.crisis_checker import invalidate_crisis_cache
+    invalidate_crisis_cache()
 
     logger.info(
         "Admin created crisis: title=%s crisis_id=%s by user_id=%s username=%s",
@@ -118,7 +151,10 @@ def create_crisis(**kwargs):
         kwargs["current_username"],
     )
 
-    return jsonify({"message": "Crisis event created", "crisis_id": crisis_id}), 201
+    return jsonify({
+        "message": "Crisis event created",
+        "crisis_id": crisis_id,
+    }), 201
 
 
 @admin_bp.route("/admin/crisis/<crisis_id>", methods=["PUT"])
@@ -158,6 +194,10 @@ def update_crisis(crisis_id: str, **kwargs):
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
     doc_ref.update(updates)
 
+    # Invalidate crisis cache so updated keywords take effect in future scans immediately
+    from app.services.crisis_checker import invalidate_crisis_cache
+    invalidate_crisis_cache()
+
     logger.info(
         "Admin updated crisis: crisis_id=%s fields=%s by user_id=%s username=%s",
         crisis_id,
@@ -166,7 +206,10 @@ def update_crisis(crisis_id: str, **kwargs):
         kwargs["current_username"],
     )
 
-    return jsonify({"message": "Crisis event updated", "crisis_id": crisis_id}), 200
+    return jsonify({
+        "message": "Crisis event updated",
+        "crisis_id": crisis_id,
+    }), 200
 
 
 @admin_bp.route("/admin/crisis/<crisis_id>", methods=["DELETE"])
@@ -183,6 +226,10 @@ def delete_crisis(crisis_id: str, **kwargs):
 
     doc_ref.delete()
 
+    # Invalidate crisis cache so deleted crisis is no longer matched in future scans
+    from app.services.crisis_checker import invalidate_crisis_cache
+    invalidate_crisis_cache()
+
     logger.info(
         "Admin deleted crisis: crisis_id=%s by user_id=%s username=%s",
         crisis_id,
@@ -190,7 +237,10 @@ def delete_crisis(crisis_id: str, **kwargs):
         kwargs["current_username"],
     )
 
-    return jsonify({"message": "Crisis event deleted", "crisis_id": crisis_id}), 200
+    return jsonify({
+        "message": "Crisis event deleted",
+        "crisis_id": crisis_id,
+    }), 200
 
 
 @admin_bp.route("/admin/health", methods=["GET"])
@@ -207,31 +257,55 @@ def admin_health(**kwargs):
     }), 200
 
 
+@admin_bp.route("/admin/backup/status", methods=["GET"])
+@_admin_required
+def backup_status(**kwargs):
+    try:
+        from app.services.backup_service import get_backup_status
+        return jsonify(get_backup_status()), 200
+    except Exception as exc:
+        logger.error("backup_status failed: %s", exc)
+        return jsonify({"error": "Could not load backup status"}), 500
+
+
+@admin_bp.route("/admin/backup/run", methods=["POST"])
+@_admin_required
+def run_backup_now(**kwargs):
+    try:
+        from app.services.backup_service import run_backup
+        result = run_backup()
+        return jsonify(result), 200 if result.get("success") else 500
+    except Exception as exc:
+        logger.error("run_backup_now failed: %s", exc)
+        return jsonify({"error": "Could not run backup"}), 500
+
+
 @admin_bp.route("/admin/backup/restore", methods=["POST"])
 @_admin_required
 def restore_backup(**kwargs):
     data = request.get_json() or {}
     backup_file = data.get("backup_file")
+
     if not backup_file:
         return jsonify({"error": "backup_file is required"}), 400
+
+    if not isinstance(backup_file, str):
+        return jsonify({"error": "backup_file must be a string"}), 400
+
+    backup_file = Path(backup_file).name
 
     collection = data.get("collection")
     if collection is not None and not isinstance(collection, str):
         return jsonify({"error": "collection must be a string"}), 400
 
     try:
-        from app.services.backup_service import BACKUP_DIR, restore_from_backup
+        from app.services.backup_service import restore_from_backup
 
-        backup_dir = Path(BACKUP_DIR).resolve()
-        requested = (backup_dir / backup_file).resolve()
-
-        if backup_dir not in requested.parents and requested != backup_dir:
-            return jsonify({"error": "Invalid backup file path"}), 400
-
-        result = restore_from_backup(str(requested), collection=collection)
+        result = restore_from_backup(backup_file, collection=collection)
 
         logger.info(
-            "Admin restore backup attempted: file=%s collection=%s by user_id=%s username=%s success=%s",
+            "Admin restore backup attempted: file=%s collection=%s "
+            "by user_id=%s username=%s success=%s",
             backup_file,
             collection,
             kwargs["current_user_id"],

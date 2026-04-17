@@ -1,112 +1,129 @@
 from datetime import datetime, timezone
+from typing import Any
 
-_crisis_cache = None
+_crisis_cache: list[dict[str, Any]] | None = None
 
 
-def _get_crisis_data() -> list:
-    # Loads crisis events from Firestore with simple in-memory cache.
+def _get_crisis_data() -> list[dict[str, Any]]:
     global _crisis_cache
     if _crisis_cache is not None:
         return _crisis_cache
+
     try:
         from .database_service import get_all_crisis_events
         events = get_all_crisis_events()
         if events:
             _crisis_cache = events
             return _crisis_cache
-    except Exception as e:
-        print(f"[DEBUG] crisis_checker could not load from Firestore: {e}")
+    except Exception as exc:
+        print(f"[DEBUG] crisis_checker could not load from Firestore: {exc}")
+
     return []
 
 
-def invalidate_crisis_cache():
-    # Call this if crisis events are updated at runtime.
+def invalidate_crisis_cache() -> None:
     global _crisis_cache
     _crisis_cache = None
 
 
-def check_crisis_timeline(domain: str, registered_date: str = None) -> dict:
-    domain_lower   = domain.lower()
-    crisis_events  = _get_crisis_data()
+def _extract_keywords(raw: Any) -> list[str]:
+    """
+    Safely extracts keywords from either a list or a comma-separated string.
+    Firestore stores keywords as a list after seeding, so both forms are handled.
+    """
+    if isinstance(raw, list):
+        return [str(k).strip().lower() for k in raw if str(k).strip()]
+    if isinstance(raw, str) and raw:
+        return [k.strip().lower() for k in raw.split(",") if k.strip()]
+    return []
+
+
+def check_crisis_timeline(domain: str, registered_date: str | None = None) -> dict[str, Any]:
+    """
+    Checks whether the domain references a known crisis event by matching
+    keywords against the domain name directly. This works even when scraping
+    fails, since the domain is always available from URL validation.
+    """
+    domain_lower = domain.lower().replace("www.", "").split(":")[0]
+    crisis_events = _get_crisis_data()
     matched_crisis = None
-    matched_event  = None
+    matched_event: dict[str, Any] | None = None
 
     for event in crisis_events:
-        keywords_raw = event.get('keywords', '')
-        keywords = [k.strip().lower() for k in keywords_raw.split(',') if k.strip()]
+        keywords = _extract_keywords(event.get("keywords", ""))
+
         for keyword in keywords:
-            if keyword in domain_lower:
-                matched_crisis = event.get('id')
-                matched_event  = event
+            if keyword and keyword in domain_lower:
+                matched_crisis = event.get("id")
+                matched_event = event
                 break
+
         if matched_crisis:
             break
 
     if not matched_crisis or not matched_event:
         return {
-            'matched_crisis':    None,
-            'matched_crisis_id': None,
-            'risk_contribution': 0,
-            'flags':             [],
-            'note':              'No crisis keywords detected in domain name'
+            "matched_crisis": None,
+            "matched_crisis_id": None,
+            "risk_contribution": 0,
+            "flags": [],
+            "note": "No crisis keywords detected in domain name",
         }
 
-    crisis_name      = matched_event.get('title', matched_crisis)
-    crisis_start_str = matched_event.get('start_date', '')
+    crisis_name = str(matched_event.get("title", matched_crisis))
+    crisis_start_str = str(matched_event.get("start_date", ""))
 
     if not registered_date:
         return {
-            'matched_crisis':    crisis_name,
-            'matched_crisis_id': matched_crisis,
-            'crisis_start':      crisis_start_str,
-            'risk_contribution': 15,
-            'flags': [
-                f'Domain references {crisis_name} but '
-                f'registration date could not be verified'
+            "matched_crisis": crisis_name,
+            "matched_crisis_id": matched_crisis,
+            "crisis_start": crisis_start_str,
+            "risk_contribution": 15,
+            "flags": [
+                f"Domain references {crisis_name} but registration date could not be verified"
             ],
-            'note': f'Domain references {crisis_name}'
+            "note": f"Domain references {crisis_name}",
         }
 
     try:
         crisis_start = datetime.strptime(
-            crisis_start_str, '%Y-%m-%d'
+            crisis_start_str, "%Y-%m-%d"
         ).replace(tzinfo=timezone.utc)
 
         domain_date = datetime.strptime(
-            registered_date, '%Y-%m-%d'
+            registered_date, "%Y-%m-%d"
         ).replace(tzinfo=timezone.utc)
 
         days_after = (domain_date - crisis_start).days
 
         if days_after > 0:
             return {
-                'matched_crisis':    crisis_name,
-                'matched_crisis_id': matched_crisis,
-                'crisis_start':      crisis_start_str,
-                'days_after_crisis': days_after,
-                'risk_contribution': 20,
-                'flags': [
-                    f'Domain registered {days_after} days AFTER '
-                    f'{crisis_name} began — major red flag'
+                "matched_crisis": crisis_name,
+                "matched_crisis_id": matched_crisis,
+                "crisis_start": crisis_start_str,
+                "days_after_crisis": days_after,
+                "risk_contribution": 20,
+                "flags": [
+                    f"Domain registered {days_after} days AFTER {crisis_name} began — major red flag"
                 ],
-                'note': f'Domain appeared {days_after} days after {crisis_name} started'
+                "note": f"Domain appeared {days_after} days after {crisis_name} started",
             }
-        else:
-            return {
-                'matched_crisis':    crisis_name,
-                'matched_crisis_id': matched_crisis,
-                'crisis_start':      crisis_start_str,
-                'days_after_crisis': days_after,
-                'risk_contribution': 0,
-                'flags':             [],
-                'note':              f'Domain predates {crisis_name} — timing is fine'
-            }
+
+        return {
+            "matched_crisis": crisis_name,
+            "matched_crisis_id": matched_crisis,
+            "crisis_start": crisis_start_str,
+            "days_after_crisis": days_after,
+            "risk_contribution": 0,
+            "flags": [],
+            "note": f"Domain predates {crisis_name} — timing is fine",
+        }
 
     except Exception:
         return {
-            'matched_crisis':    crisis_name,
-            'matched_crisis_id': matched_crisis,
-            'risk_contribution': 10,
-            'flags':             [f'Domain references {crisis_name}'],
-            'note':              f'Domain references {crisis_name}'
+            "matched_crisis": crisis_name,
+            "matched_crisis_id": matched_crisis,
+            "risk_contribution": 10,
+            "flags": [f"Domain references {crisis_name}"],
+            "note": f"Domain references {crisis_name}",
         }

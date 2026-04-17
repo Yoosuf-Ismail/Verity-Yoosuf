@@ -1,0 +1,62 @@
+[
+  {
+    "source_csv": "charities.csv",
+    "output_json": "charities.json",
+    "rows": 37
+  },
+  {
+    "source_csv": "charity_crisis_events.csv",
+    "output_json": "charity_crisis_events.json",
+    "rows": 65
+  },
+  {
+    "source_csv": "charity_phones.csv",
+    "output_json": "charity_phones.json",
+    "rows": 45
+  },
+  {
+    "source_csv": "community_reports.csv",
+    "output_json": "community_reports.json",
+    "rows": 0
+  },
+  {
+    "source_csv": "community_votes.csv",
+    "output_json": "community_votes.json",
+    "rows": 0
+  },
+  {
+    "source_csv": "countries(1).csv",
+    "output_json": "countries.json",
+    "rows": 26
+  },
+  {
+    "source_csv": "crisis_events.csv",
+    "output_json": "crisis_events.json",
+    "rows": 9
+  },
+  {
+    "source_csv": "new_crisis_events.csv",
+    "output_json": "new_crisis_events.json",
+    "rows": 0
+  },
+  {
+    "source_csv": "scam_wallets.csv",
+    "output_json": "scam_wallets.json",
+    "rows": 25
+  },
+  {
+    "source_csv": "scan_results.csv",
+    "output_json": "scan_results.json",
+    "rows": 0
+  },
+  {
+    "source_csv": "users.csv",
+    "output_json": "users.json",
+    "rows": 0
+  },
+  {
+    "source_csv": "verified_scam_urls.csv",
+    "output_json": "verified_scam_urls.json",
+    "rows": 0
+  }
+]
