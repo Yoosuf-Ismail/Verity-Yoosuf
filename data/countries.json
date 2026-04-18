@@ -180,5 +180,68 @@
     "region": "Middle East and North Africa",
     "latitude": 25.3548,
     "longitude": 51.1839
-  }
+  },
+  {
+  "country_id": "il",
+  "name": "Israel",
+  "region": "Middle East and North Africa",
+  "latitude": 31.0461,
+  "longitude": 34.8516
+},
+{
+  "country_id": "eg",
+  "name": "Egypt",
+  "region": "Middle East and North Africa",
+  "latitude": 26.8206,
+  "longitude": 30.8025
+},
+{
+  "country_id": "pl",
+  "name": "Poland",
+  "region": "Eastern Europe",
+  "latitude": 51.9194,
+  "longitude": 19.1451
+},
+{
+  "country_id": "md",
+  "name": "Moldova",
+  "region": "Eastern Europe",
+  "latitude": 47.4116,
+  "longitude": 28.3699
+},
+{
+  "country_id": "de",
+  "name": "Germany",
+  "region": "UK and Europe",
+  "latitude": 51.1657,
+  "longitude": 10.4515
+},
+{
+  "country_id": "sk",
+  "name": "Slovakia",
+  "region": "Eastern Europe",
+  "latitude": 48.669,
+  "longitude": 19.699
+},
+{
+  "country_id": "ss",
+  "name": "South Sudan",
+  "region": "Sub-Saharan Africa",
+  "latitude": 6.877,
+  "longitude": 31.307
+},
+{
+  "country_id": "tr",
+  "name": "Turkey",
+  "region": "Middle East and North Africa",
+  "latitude": 38.9637,
+  "longitude": 35.2433
+},
+{
+  "country_id": "th",
+  "name": "Thailand",
+  "region": "Southeast Asia and Oceania",
+  "latitude": 15.87,
+  "longitude": 100.9925
+}
 ]

@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request
@@ -107,13 +108,6 @@ _CRITICAL     = {"url_validation", "scraper", "domain"}
 
 
 def _derive_scan_status(module_statuses: dict) -> tuple[str, bool, list[str]]:
-    """
-    Returns (scan_status, scan_complete, warning_codes).
-
-    "failed"   — scraper AND domain both failed (result too incomplete to trust)
-    "partial"  — at least one module failed or was skipped
-    "complete" — all modules ok or legitimately unreachable (e.g. SSL on dead domain)
-    """
     warning_codes: list[str] = []
     for info in module_statuses.values():
         ec = info.get("error_code")
@@ -123,7 +117,6 @@ def _derive_scan_status(module_statuses: dict) -> tuple[str, bool, list[str]]:
     scraper_failed = module_statuses.get("scraper", {}).get("status") == "failed"
     domain_failed  = module_statuses.get("domain",  {}).get("status") == "failed"
 
-    # Both primary evidence sources gone — mark as failed
     if scraper_failed and domain_failed:
         return "failed", False, warning_codes
 
@@ -190,20 +183,11 @@ def _resolve_summary(
     is_verified: bool,
     scan_complete: bool,
 ) -> tuple[str, dict]:
-    """
-    Returns (summary_code, summary_params).
-
-    SAFE_CLEAN  — scan was complete and no meaningful flags found.
-    SAFE_INCOMPLETE — verdict is SAFE but evidence was missing; frontend
-                      should show a cautious message, not a green tick.
-    SAFE_MINOR  — scan complete but minor flags present.
-    """
     if is_verified:
         return SummaryCode.VERIFIED, {}
 
     if verdict_code == VerdictCode.SAFE:
         if not scan_complete:
-            # Incomplete evidence — never show SAFE_CLEAN
             return SummaryCode.SAFE_INCOMPLETE, {}
         if not flags or all("org info" in f.lower() for f in flags):
             return SummaryCode.SAFE_CLEAN, {}
@@ -287,16 +271,37 @@ def scan_url():
     else:
         module_statuses["scraper"] = _module_ok({"page_length": len(page_text)})
 
-    # ── STEP 3: Run detection modules ─────────────────────────────────────────
+    # ── STEP 3: Run independent modules in parallel ───────────────────────────
+    # ssl, domain, and blacklist do not depend on each other or on scraped text.
+    # Running them concurrently cuts their combined wall-clock time to the
+    # slowest single module rather than the sum of all three.
     _default = {"risk_contribution": 0, "flags": [], "error": "Module failed"}
 
-    ssl_result = safe_run(check_ssl, domain, default=_default, label="ssl_checker")
-    module_statuses["ssl"] = _classify_module_result("ssl", ssl_result)
+    def _run_ssl():
+        return safe_run(check_ssl, domain, default=_default, label="ssl_checker")
 
-    domain_result = safe_run(check_domain, domain, default=_default, label="domain_checker")
+    def _run_domain():
+        return safe_run(check_domain, domain, default=_default, label="domain_checker")
+
+    def _run_blacklist():
+        return safe_run(check_blacklists, url, default=_default, label="blacklist_checker")
+
+    ssl_result      = _default.copy()
+    domain_result   = _default.copy()
+    blacklist_result = _default.copy()
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        future_ssl       = executor.submit(_run_ssl)
+        future_domain    = executor.submit(_run_domain)
+        future_blacklist = executor.submit(_run_blacklist)
+
+        ssl_result       = future_ssl.result()
+        domain_result    = future_domain.result()
+        blacklist_result = future_blacklist.result()
+
+    module_statuses["ssl"] = _classify_module_result("ssl", ssl_result)
     module_statuses["domain"] = _classify_module_result("domain", domain_result)
 
-    blacklist_result = safe_run(check_blacklists, url, default=_default, label="blacklist_checker")
     _bl_err = (blacklist_result or {}).get("error", "")
     if _bl_err and "timeout" in str(_bl_err).lower():
         module_statuses["blacklist"] = {
@@ -308,16 +313,15 @@ def scan_url():
     else:
         module_statuses["blacklist"] = _classify_module_result("blacklist", blacklist_result)
 
-    # Text-dependent modules: skipped explicitly when scrape failed
+    # ── STEP 4: Text-dependent modules ────────────────────────────────────────
+    # These require page_text from the scraper so cannot run in parallel with Step 3.
     _skip_msg = "Page text unavailable — scrape failed"
     if scrape_ok:
-        crypto_result = safe_run(check_crypto_wallets, page_text, default=_default, label="crypto_checker")
-        module_statuses["crypto"] = _classify_module_result("crypto", crypto_result)
-
-        urgency_result = safe_run(analyze_urgency, page_text, default=_default, label="urgency_analyzer")
-        module_statuses["urgency"] = _classify_module_result("urgency", urgency_result)
-
-        org_info_result = safe_run(check_org_info, page_text, default=_default, label="org_info_checker")
+        crypto_result  = safe_run(check_crypto_wallets, page_text, default=_default, label="crypto_checker")
+        urgency_result = safe_run(analyze_urgency,      page_text, default=_default, label="urgency_analyzer")
+        org_info_result = safe_run(check_org_info,      page_text, default=_default, label="org_info_checker")
+        module_statuses["crypto"]   = _classify_module_result("crypto",   crypto_result)
+        module_statuses["urgency"]  = _classify_module_result("urgency",  urgency_result)
         module_statuses["org_info"] = _classify_module_result("org_info", org_info_result)
     else:
         crypto_result   = {"risk_contribution": 0, "flags": []}
@@ -328,6 +332,7 @@ def scan_url():
         module_statuses["org_info"] = _module_skipped(_skip_msg)
         logger.warning("Scrape failed for %s — text-dependent modules skipped", url)
 
+    # ── STEP 5: Domain similarity and crisis (fast, no external calls) ────────
     similarity_result = safe_run(
         check_domain_similarity, domain,
         default={"risk_contribution": 0, "flags": []},
@@ -343,8 +348,7 @@ def scan_url():
     )
     module_statuses["crisis"] = _classify_module_result("crisis", crisis_result)
 
-    # ── STEP 4: Single unified risk score call ────────────────────────────────
-    # similarity and crisis passed directly — no manual score/flag patching
+    # ── STEP 6: Single unified risk score call ────────────────────────────────
     risk = calculate_risk_score(
         ssl=ssl_result,
         domain=domain_result,
@@ -357,39 +361,38 @@ def scan_url():
         crisis=crisis_result,
     )
 
-    # ── STEP 5: Derive scan-level state ───────────────────────────────────────
+    # ── STEP 7: Derive scan-level state ───────────────────────────────────────
     scan_status, scan_complete, warning_codes = _derive_scan_status(module_statuses)
 
     verdict_code = _resolve_verdict_code(risk["score"])
 
-    # Add an explicit flag when evidence is incomplete and result looks safe
     if not scan_complete and verdict_code == VerdictCode.SAFE and not scrape_ok:
         risk["flags"].append(
             "Page content could not be retrieved — result is based on domain checks only"
         )
 
-    # ── STEP 6: Verified charity lookup ───────────────────────────────────────
+    # ── STEP 8: Verified charity lookup ───────────────────────────────────────
     clean_domain        = _clean_domain_for_lookup(domain)
     is_verified_charity = safe_run(
         check_if_verified_charity, clean_domain,
         default=None, label="check_if_verified_charity",
     )
 
-    # ── STEP 7: Charity context ───────────────────────────────────────────────
+    # ── STEP 9: Charity context ───────────────────────────────────────────────
     matched_crisis_id  = crisis_result.get("matched_crisis_id")
     relevant_charities = _get_relevant_charities(matched_crisis_id, risk["score"])
     charity_context    = _resolve_charity_context(bool(is_verified_charity), risk["score"])
 
-    # ── STEP 8: Human summary — SAFE_INCOMPLETE guards incomplete-safe results
+    # ── STEP 10: Human summary ────────────────────────────────────────────────
     summary_code, summary_params = _resolve_summary(
         risk["score"], verdict_code, risk["flags"],
         bool(is_verified_charity), scan_complete,
     )
 
-    # ── STEP 9: Confidence ────────────────────────────────────────────────────
+    # ── STEP 11: Confidence ───────────────────────────────────────────────────
     confidence = _calculate_confidence(module_statuses, risk["score"], risk["flags"])
 
-    # ── STEP 10: Disclaimer — triggered by failed OR skipped modules ──────────
+    # ── STEP 12: Disclaimer ───────────────────────────────────────────────────
     failed_module_names  = [n for n, i in module_statuses.items() if i.get("status") == "failed"]
     skipped_module_names = [n for n, i in module_statuses.items() if i.get("status") == "skipped"]
 
@@ -400,7 +403,7 @@ def scan_url():
         disclaimer_code   = DisclaimerCode.STANDARD
         disclaimer_params = {}
 
-    # ── STEP 11: Build result document ───────────────────────────────────────
+    # ── STEP 13: Build result document ───────────────────────────────────────
     scan_document = {
         "url":               url,
         "domain":            domain,
@@ -433,7 +436,6 @@ def scan_url():
         "module_statuses":   module_statuses,
         "failed_modules":    failed_module_names,
         "skipped_modules":   skipped_module_names,
-        # partial_results is always derived from scan_status — no duplicate logic
         "partial_results":   scan_status != "complete",
 
         "details": {
@@ -451,7 +453,7 @@ def scan_url():
         "scrape_error": scrape_result.get("error"),
     }
 
-    # ── STEP 12: Save to Firestore ────────────────────────────────────────────
+    # ── STEP 14: Save to Firestore ────────────────────────────────────────────
     scan_id = save_scan_result(scan_document)
     if scan_id is None:
         logger.error("Failed to save scan result for url=%s", url)
@@ -464,7 +466,7 @@ def scan_url():
             scan_id, risk["score"], verdict_code, scan_status, domain, user_id,
         )
 
-    # ── STEP 13: Increment crisis scam counter ────────────────────────────────
+    # ── STEP 15: Increment crisis scam counter ────────────────────────────────
     if matched_crisis_id and risk["score"] >= 40:
         safe_run(
             increment_crisis_scam_count, matched_crisis_id,

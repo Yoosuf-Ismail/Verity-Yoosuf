@@ -9,7 +9,11 @@ from flask_cors import CORS
 
 
 def _schedule_daily_backup(app: Flask) -> None:
-    """Starts a background thread that runs a Firestore backup every 24 hours."""
+    """
+    Starts a named background thread that runs a Firestore backup every 24 hours.
+    The thread is named 'backup_scheduler' so the admin health endpoint can
+    confirm it is running without needing a separate status flag.
+    """
 
     def backup_loop():
         while True:
@@ -33,7 +37,12 @@ def _schedule_daily_backup(app: Flask) -> None:
                     from app.utils.logger import get_logger
                     get_logger(__name__).error("Scheduled backup error: %s", exc)
 
-    thread = threading.Thread(target=backup_loop, daemon=True)
+    # Name the thread so admin_health can detect it by name
+    thread = threading.Thread(
+        target=backup_loop,
+        daemon=True,
+        name="backup_scheduler",
+    )
     thread.start()
 
 

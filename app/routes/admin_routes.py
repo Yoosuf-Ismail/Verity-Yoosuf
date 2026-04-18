@@ -4,6 +4,7 @@ from typing import cast
 
 from flask import Blueprint, jsonify, request
 from google.cloud.firestore_v1 import DocumentSnapshot
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.routes.auth_routes import _get_token_from_request, _decode_token
 from app.services.database_service import get_db, update_user
@@ -118,6 +119,16 @@ def create_crisis(**kwargs):
     if not db:
         return jsonify({"error": "Database not connected"}), 503
 
+    # Prevent duplicate crisis events with the same title
+    existing_docs = db.collection("crisis_events").where(
+        filter=FieldFilter("title", "==", data["title"])
+    ).limit(1).stream()
+
+    if any(True for _ in existing_docs):
+        return jsonify({
+            "error": f"A crisis event with the title '{data['title']}' already exists"
+        }), 409
+
     now = datetime.now(timezone.utc).isoformat()
     crisis = {
         "title": data["title"],
@@ -190,6 +201,19 @@ def update_crisis(crisis_id: str, **kwargs):
     updates = {k: v for k, v in data.items() if k in allowed_fields}
     if not updates:
         return jsonify({"error": "No valid fields provided to update"}), 400
+
+    # If title is being updated, check the new title is not already taken
+    # by a different crisis (allow updating the same crisis with the same title)
+    if "title" in updates:
+        existing_docs = db.collection("crisis_events").where(
+            filter=FieldFilter("title", "==", updates["title"])
+        ).limit(1).stream()
+
+        for existing in existing_docs:
+            if existing.id != crisis_id:
+                return jsonify({
+                    "error": f"A crisis event with the title '{updates['title']}' already exists"
+                }), 409
 
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
     doc_ref.update(updates)
@@ -292,6 +316,8 @@ def restore_backup(**kwargs):
     if not isinstance(backup_file, str):
         return jsonify({"error": "backup_file must be a string"}), 400
 
+    # Strip any folder prefix the caller may have accidentally included
+    # e.g. "backups\\verity_backup_..." becomes "verity_backup_..."
     backup_file = Path(backup_file).name
 
     collection = data.get("collection")

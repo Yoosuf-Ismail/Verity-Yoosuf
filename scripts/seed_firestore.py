@@ -16,18 +16,12 @@ DATA_DIR = BASE_DIR / "data"
 
 # Map each file to its Firestore collection
 DATASETS = {
-    "charities.json": "charities",
-    "charity_crisis_events.json": "charity_crisis_events",
-    "charity_phones.json": "charity_phones",
-    "countries.json": "countries",
-    "users.json": "user_accounts",
-    "community_reports.json": "community_reports",
-    "scan_results.json": "scan_results",
-    "scam_wallets.json": "scam_wallets",
-    "crisis_events.json": "crisis_events",
-    "community_votes.json": "community_votes",
-    "verified_scam_urls.json": "verified_scam_urls",
-    "new_crisis_events.json": "new_crisis_events",
+    "charities.json":              "charities",
+    "charity_crisis_events.json":  "charity_crisis_events",
+    "charity_phones.json":         "charity_phones",
+    "countries.json":              "countries",
+    "scam_wallets.json":           "scam_wallets",
+    "crisis_events.json":          "crisis_events",
 }
 
 BOOLEAN_FIELDS = {
