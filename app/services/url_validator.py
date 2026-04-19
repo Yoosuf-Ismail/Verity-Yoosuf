@@ -19,12 +19,18 @@ SUSPICIOUS_TLDS = [
     '.party', '.date', '.trade', '.accountant',
 ]
 
+# NOTE: 'donate', 'charity', 'relief', and 'fund' have been intentionally
+# removed from this list.  These words appear in the URLs of countless
+# legitimate charity websites (e.g. savethechildren.org/donate) and were
+# causing significant false-positive risk scores.  Genuinely suspicious URL
+# signals are captured by TLD checks, IP address usage, shortener detection,
+# and subdomain/hyphen counts instead.
 SUSPICIOUS_KEYWORDS = [
     'urgent', 'emergency', 'donate-now', 'relief-fund', 'crisis-fund',
     'help-now', 'notice', 'verify', 'secure', 'update', 'confirm',
-    'suspended', 'blocked', 'alert', 'donate', 'charity', 'free',
+    'suspended', 'blocked', 'alert', 'free',
     'winner', 'prize', 'claim', 'bitcoin', 'crypto', 'wallet',
-    'paypal', 'bank', 'transfer', 'fund', 'relief',
+    'paypal', 'bank', 'transfer',
 ]
 
 # Only letters, digits, hyphens, dots — rejects $, spaces, ! etc.
@@ -43,9 +49,9 @@ def _get_url_weights() -> dict:
 def _get_url_cap() -> int:
     try:
         from app.services.risk_scoring import _load_weights
-        return _load_weights().get("module_caps", {}).get("url", 30)
+        return _load_weights().get("module_caps", {}).get("url", 25)
     except Exception:
-        return 30
+        return 25
 
 
 def validate_url(url: str) -> dict:
@@ -64,16 +70,16 @@ def validate_url(url: str) -> dict:
         # Reject hostnames with special characters like $, spaces, !
         if not hostname or not _VALID_HOSTNAME_RE.match(hostname):
             return {'valid': False, 'domain': None, 'url': None,
-                    'error': f'{hostname or url} is not a valid web address. Please enter a URL like https://example.com'}
+                    'error': f'{hostname or url!r} is not a valid web address. Please enter a URL like https://example.com'}
 
         # Reject bare words with no dot (e.g. "notaurl")
         if '.' not in hostname:
             return {'valid': False, 'domain': None, 'url': None,
-                    'error': f'{hostname} does not look like a valid domain. A URL needs at least one dot, e.g. example.com'}
+                    'error': f'{hostname!r} does not look like a valid domain. A URL needs at least one dot, e.g. example.com'}
 
         if not _VALID_DOMAIN_RE.match(hostname):
             return {'valid': False, 'domain': None, 'url': None,
-                    'error': f'{hostname} is not a valid domain name'}
+                    'error': f'{hostname!r} is not a valid domain name'}
 
         domain = parsed.netloc
         w      = _get_url_weights()
@@ -81,15 +87,15 @@ def validate_url(url: str) -> dict:
 
         SCORE_IP_ADDRESS   = w.get("ip_address",          20)
         SCORE_SHORTENER    = w.get("url_shortener",        15)
-        SCORE_SUSP_TLD     = w.get("suspicious_tld",       20)
-        SCORE_KEYWORDS     = w.get("suspicious_keywords",  10)
-        SCORE_SUBDOMAINS_4 = w.get("subdomains_4_plus",    15)
-        SCORE_SUBDOMAINS_3 = w.get("subdomains_3",          8)
-        SCORE_URL_150      = w.get("url_over_150_chars",   10)
-        SCORE_URL_100      = w.get("url_over_100_chars",    5)
+        SCORE_SUSP_TLD     = w.get("suspicious_tld",       18)
+        SCORE_KEYWORDS     = w.get("suspicious_keywords",   8)
+        SCORE_SUBDOMAINS_4 = w.get("subdomains_4_plus",    12)
+        SCORE_SUBDOMAINS_3 = w.get("subdomains_3",          6)
+        SCORE_URL_150      = w.get("url_over_150_chars",    8)
+        SCORE_URL_100      = w.get("url_over_100_chars",    4)
         SCORE_AT_SYMBOL    = w.get("at_symbol",            20)
-        SCORE_HYPHENS_4    = w.get("hyphens_4_plus",       10)
-        SCORE_HYPHENS_2    = w.get("hyphens_2_plus",        3)
+        SCORE_HYPHENS_4    = w.get("hyphens_4_plus",        8)
+        SCORE_HYPHENS_2    = w.get("hyphens_2_plus",        2)
         SCORE_PORT         = w.get("non_standard_port",    10)
 
         risk         = 0

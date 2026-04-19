@@ -111,10 +111,25 @@ def update_username_in_scans(user_id: str, new_username: str) -> int:
         return 0
 
 
-def get_user_scan_stats(user_id: str) -> dict[str, int]:
+def get_user_scan_stats(user_id: str) -> dict:
+    """
+    Returns per-user scan counts broken down by the 4-tier verdict system.
+ 
+    Legacy 'HIGH RISK' (space) and 'SAFE' documents are normalised so old
+    Firestore records are still counted correctly.
+    """
+    from app.services.database_service import _db, _doc_dict
+    from google.cloud.firestore_v1.base_query import FieldFilter
+ 
     if not _db:
-        return {"total_scans": 0, "high_risk": 0, "suspicious": 0, "safe": 0}
-
+        return {
+            "total_scans":  0,
+            "high_risk":    0,
+            "suspicious":   0,
+            "low_risk":     0,
+            "very_low_risk": 0,
+        }
+ 
     try:
         scans = [
             _doc_dict(doc)
@@ -122,44 +137,71 @@ def get_user_scan_stats(user_id: str) -> dict[str, int]:
             .where(filter=FieldFilter("user_id", "==", user_id))
             .stream()
         ]
-
-        high_risk = sum(1 for s in scans if s.get("verdict") in ("HIGH_RISK", "HIGH RISK"))
-        suspicious = sum(1 for s in scans if s.get("verdict") == "SUSPICIOUS")
-        safe = sum(1 for s in scans if s.get("verdict") == "SAFE")
-
+ 
+        def _v(s):
+            v = (s.get("verdict") or "").replace(" ", "_").upper()
+            return "VERY_LOW_RISK" if v == "SAFE" else v
+ 
         return {
-            "total_scans": len(scans),
-            "high_risk": high_risk,
-            "suspicious": suspicious,
-            "safe": safe,
+            "total_scans":   len(scans),
+            "high_risk":     sum(1 for s in scans if _v(s) == "HIGH_RISK"),
+            "suspicious":    sum(1 for s in scans if _v(s) == "SUSPICIOUS"),
+            "low_risk":      sum(1 for s in scans if _v(s) == "LOW_RISK"),
+            "very_low_risk": sum(1 for s in scans if _v(s) == "VERY_LOW_RISK"),
         }
-
+ 
     except Exception as exc:
-        logger.error("get_user_scan_stats error: %s", exc)
-        return {"total_scans": 0, "high_risk": 0, "suspicious": 0, "safe": 0}
-
-
-def get_platform_stats() -> dict[str, int]:
+        from app.utils.logger import get_logger
+        get_logger(__name__).error("get_user_scan_stats error: %s", exc)
+        return {
+            "total_scans":  0,
+            "high_risk":    0,
+            "suspicious":   0,
+            "low_risk":     0,
+            "very_low_risk": 0,
+        }
+ 
+ 
+def get_platform_stats() -> dict:
+    """
+    Returns platform-wide scan counts broken down by the 4-tier verdict system.
+    """
+    from app.services.database_service import _db, _doc_dict
+ 
     if not _db:
-        return {"total_scans": 0, "high_risk": 0, "suspicious": 0, "safe": 0}
-
+        return {
+            "total_scans":  0,
+            "high_risk":    0,
+            "suspicious":   0,
+            "low_risk":     0,
+            "very_low_risk": 0,
+        }
+ 
     try:
         scans = [_doc_dict(doc) for doc in _db.collection("scan_results").stream()]
-
-        high_risk = sum(1 for s in scans if s.get("verdict") in ("HIGH_RISK", "HIGH RISK"))
-        suspicious = sum(1 for s in scans if s.get("verdict") == "SUSPICIOUS")
-        safe = sum(1 for s in scans if s.get("verdict") == "SAFE")
-
+ 
+        def _v(s):
+            v = (s.get("verdict") or "").replace(" ", "_").upper()
+            return "VERY_LOW_RISK" if v == "SAFE" else v
+ 
         return {
-            "total_scans": len(scans),
-            "high_risk": high_risk,
-            "suspicious": suspicious,
-            "safe": safe,
+            "total_scans":   len(scans),
+            "high_risk":     sum(1 for s in scans if _v(s) == "HIGH_RISK"),
+            "suspicious":    sum(1 for s in scans if _v(s) == "SUSPICIOUS"),
+            "low_risk":      sum(1 for s in scans if _v(s) == "LOW_RISK"),
+            "very_low_risk": sum(1 for s in scans if _v(s) == "VERY_LOW_RISK"),
         }
-
+ 
     except Exception as exc:
-        logger.error("get_platform_stats error: %s", exc)
-        return {"total_scans": 0, "high_risk": 0, "suspicious": 0, "safe": 0}
+        from app.utils.logger import get_logger
+        get_logger(__name__).error("get_platform_stats error: %s", exc)
+        return {
+            "total_scans":  0,
+            "high_risk":    0,
+            "suspicious":   0,
+            "low_risk":     0,
+            "very_low_risk": 0,
+        }
 
 
 def save_report(report_data: dict[str, Any]) -> str | None:

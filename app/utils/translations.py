@@ -19,13 +19,18 @@ Adding a new language = add a new frontend JSON file only. Backend unchanged.
 
 
 # ---------------------------------------------------------------------------
-# Stable verdict codes
+# Stable verdict codes  (4-tier)
 # ---------------------------------------------------------------------------
 
 class VerdictCode:
-    HIGH_RISK  = "HIGH_RISK"
-    SUSPICIOUS = "SUSPICIOUS"
-    SAFE       = "SAFE"
+    HIGH_RISK     = "HIGH_RISK"
+    SUSPICIOUS    = "SUSPICIOUS"
+    LOW_RISK      = "LOW_RISK"
+    VERY_LOW_RISK = "VERY_LOW_RISK"
+
+    # Legacy alias kept so any existing DB documents that stored "SAFE" still
+    # deserialise correctly.  New scans never emit this value.
+    SAFE = "VERY_LOW_RISK"
 
 
 # ---------------------------------------------------------------------------
@@ -43,17 +48,21 @@ class CharityContextCode:
 # Stable human summary codes
 # ---------------------------------------------------------------------------
 
-# ---------------------------------------------------------------------------
-# Stable human summary codes
-# ---------------------------------------------------------------------------
-
 class SummaryCode:
-    VERIFIED        = "verified"
-    SAFE_CLEAN      = "safe_clean"
-    SAFE_INCOMPLETE = "safe_incomplete"
-    SAFE_MINOR      = "safe_minor"
-    SUSPICIOUS      = "suspicious"   # params: {count}
-    HIGH_RISK       = "high_risk"    # params: {count, score}
+    VERIFIED         = "verified"
+    VERY_LOW_RISK    = "very_low_risk"       # was SAFE_CLEAN
+    VERY_LOW_INCOMPLETE = "very_low_incomplete"  # was SAFE_INCOMPLETE
+    VERY_LOW_MINOR   = "very_low_minor"      # was SAFE_MINOR
+    LOW_RISK         = "low_risk"            # NEW
+    SUSPICIOUS       = "suspicious"          # params: {count}
+    HIGH_RISK        = "high_risk"           # params: {count, score}
+
+    # Legacy aliases — kept so old call-sites in scan_routes.py don't break
+    # before they are updated to use the new names.
+    SAFE_CLEAN      = "very_low_risk"
+    SAFE_INCOMPLETE = "very_low_incomplete"
+    SAFE_MINOR      = "very_low_minor"
+
 
 # ---------------------------------------------------------------------------
 # Stable disclaimer codes

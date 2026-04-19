@@ -1,107 +1,123 @@
 {
-  "_comment": "Verity detection scoring weights. Edit this file to adjust module contributions without code changes. All values are integers. Caps prevent any single module from dominating the score.",
+  "_comment": "Verity scoring weights. Edit to tune without code changes.",
 
   "thresholds": {
-    "high_risk": 40,
-    "suspicious": 20
+    "high_risk":      80,
+    "suspicious":     50,
+    "low_risk":       20,
+    "very_low_risk":   0
   },
 
   "module_caps": {
-    "ssl":        25,
-    "domain":     40,
+    "ssl":        20,
+    "domain":     35,
     "crypto":     60,
     "urgency":    30,
-    "url":        30,
+    "url":        25,
     "blacklist":  60,
-    "org_info":   10,
-    "similarity": 20,
+    "org_info":   15,
+    "similarity": 10,
     "crisis":     20
   },
 
   "ssl": {
-    "no_certificate":          25,
-    "cert_age_under_30_days":  20,
-    "cert_age_under_90_days":  10,
-    "expiry_under_14_days":    10,
-    "free_issuer":              5,
-    "domain_mismatch":         20
+    "no_certificate":            20,
+    "cert_age_under_7_days":     10,
+    "cert_age_under_30_days":     3,
+    "expiry_under_14_days":       8,
+    "domain_mismatch":           20
   },
 
   "domain": {
-    "age_under_30_days":       30,
-    "age_under_90_days":       20,
-    "age_under_180_days":      10,
-    "expiry_under_90_days":    10,
-    "suspicious_registrar":     5,
-    "rdap_failed":              5,
-    "abuse_score_over_80":     15,
-    "abuse_score_over_50":      8,
-    "abuse_score_over_20":      3,
-    "suspicious_hosting":       5,
-    "greynoise_malicious":     10,
-    "greynoise_noise":          5
+    "_comment": "Added 180-365 day tier (+4). Scam sites often run for months.",
+    "age_under_30_days":         30,
+    "age_under_90_days":         18,
+    "age_under_180_days":         8,
+    "age_under_365_days":         4,
+    "expiry_under_90_days":       8,
+    "suspicious_registrar":       3,
+    "whois_privacy":              3,
+    "rdap_failed":                8,
+    "abuse_score_over_80":       15,
+    "abuse_score_over_50":        8,
+    "abuse_score_over_20":        3,
+    "suspicious_hosting":         4,
+    "greynoise_malicious":       10,
+    "greynoise_noise":            4
   },
 
   "crypto": {
-    "unverified_wallet":       15,
-    "known_scam_base_low":     30,
-    "known_scam_base_medium":  45,
-    "known_scam_base_high":    60,
-    "risk_multiplier_critical": 1.5,
-    "risk_multiplier_high":    1.0,
-    "risk_multiplier_medium":  0.7,
-    "risk_multiplier_low":     0.4
+    "_comment": "unverified_wallet raised 15→20: raw wallet addresses on charity pages are almost always suspicious",
+    "unverified_wallet":         20,
+    "known_scam_base_low":       30,
+    "known_scam_base_medium":    45,
+    "known_scam_base_high":      60,
+    "risk_multiplier_critical":  1.5,
+    "risk_multiplier_high":      1.0,
+    "risk_multiplier_medium":    0.7,
+    "risk_multiplier_low":       0.4
   },
 
   "urgency": {
-    "urgency_per_phrase":      3,
-    "urgency_max":             10,
-    "payment_per_phrase":      4,
-    "payment_max":             12,
-    "emotional_per_phrase":    3,
-    "emotional_max":            8,
-    "false_legitimacy_per_phrase": 3,
-    "false_legitimacy_max":     8
+    "_comment": "donate now removed. Minimum 2 urgency phrases. Urgency suppressed for Firestore-confirmed charities.",
+    "urgency_per_phrase":             3,
+    "urgency_max":                   10,
+    "payment_per_phrase":             4,
+    "payment_max":                   12,
+    "emotional_per_phrase":           3,
+    "emotional_max":                   8,
+    "false_legitimacy_per_phrase":    3,
+    "false_legitimacy_max":            8
   },
 
   "url": {
-    "ip_address":              20,
-    "url_shortener":           15,
-    "suspicious_tld":          20,
-    "suspicious_keywords":     10,
-    "subdomains_4_plus":       15,
-    "subdomains_3":             8,
-    "url_over_150_chars":      10,
-    "url_over_100_chars":       5,
-    "at_symbol":               20,
-    "hyphens_4_plus":          10,
-    "hyphens_2_plus":           3,
-    "non_standard_port":       10
+    "ip_address":                20,
+    "url_shortener":             15,
+    "suspicious_tld":            18,
+    "suspicious_keywords":        8,
+    "subdomains_4_plus":         12,
+    "subdomains_3":               6,
+    "url_over_150_chars":         8,
+    "url_over_100_chars":         4,
+    "at_symbol":                 20,
+    "hyphens_4_plus":             8,
+    "hyphens_2_plus":             2,
+    "non_standard_port":         10
   },
 
   "similarity": {
-    "threshold_exact":         95,
-    "threshold_suspicious":    75,
-    "threshold_mild":          55,
-    "score_suspicious":        20,
-    "score_mild":              10
+    "threshold_exact":            95,
+    "threshold_high":             90,
+    "threshold_moderate":         80,
+    "score_exact":                 0,
+    "score_high":                  5,
+    "score_moderate":              2
   },
 
   "crisis": {
     "domain_registered_after_crisis": 20,
-    "date_unknown":                   15,
-    "domain_references_crisis":       10
+    "date_unknown":                   12,
+    "domain_references_crisis":        8
   },
 
   "org_info": {
-    "no_info_penalty":          5,
-    "legitimacy_score_high":   -10,
-    "legitimacy_score_medium":  -5,
-    "legitimacy_threshold_high": 6,
-    "legitimacy_threshold_medium": 3
+    "_comment": "CRITICAL REDESIGN: text signals NEVER reduce score alone. Only Firestore + UK API reduce risk.",
+    "_comment2": "firestore_bonus_high: given when Firestore confirmed AND text_legitimacy_score >= firestore_score_threshold",
+    "_comment3": "firestore_bonus_med: given when Firestore confirmed but fewer text signals",
+    "no_info_penalty":                 5,
+    "firestore_bonus_high":           -8,
+    "firestore_bonus_med":            -3,
+    "firestore_score_threshold":       5,
+    "impersonation_penalty":          15
   },
 
   "blacklist": {
-    "confirmed_blacklisted":   60
+    "confirmed_blacklisted":          75
+  },
+
+  "cross_module": {
+    "ssl_dampening_domain_age_days":    365,
+    "established_site_bonus":           -8,
+    "established_site_domain_age_days": 365
   }
 }

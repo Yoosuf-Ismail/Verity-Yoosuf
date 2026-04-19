@@ -18,14 +18,8 @@ def safe_run(func: Callable, *args, default: Any = None, label: str = "", **kwar
 
 
 def retry(times: int = 3, delay: float = 1.0, exceptions: tuple = (Exception,)):
-    """
-    Decorator that retries a function up to `times` attempts on failure.
+    # Decorator that retries a function up to 3 times attempts on failure.
 
-    `exceptions` must be a non-empty tuple of real exception classes that
-    derive from BaseException. Passing None, a string, or an empty tuple
-    will raise a TypeError at decoration time — catching this early prevents
-    confusing runtime failures.
-    """
     if not isinstance(exceptions, tuple) or not exceptions:
         raise TypeError(
             f"retry(): `exceptions` must be a non-empty tuple of exception classes, "

@@ -4,13 +4,11 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-# ML model (loaded only if urgency model exists)
 _MODEL_PATH = os.path.join(os.path.dirname(__file__), "urgency_model.pkl")
 _model = None
 
 
 def _load_model():
-    # Loads the trained ML model if available. Returns None if not found.
     global _model
     if _model is not None:
         return _model
@@ -25,9 +23,10 @@ def _load_model():
     return _model
 
 
-# Scam phrase categories
+# "donate now" removed — standard CTA button on every legitimate charity site.
+# URGENCY_MIN_PHRASES = 2 means a single "urgent" doesn't fire alone.
 URGENCY_PHRASES = [
-    "donate now", "act now", "urgent", "emergency appeal", "limited time",
+    "act now", "urgent", "emergency appeal", "limited time",
     "time is running out", "last chance", "today only", "24 hours",
     "deadline", "don't wait", "before it's too late",
 ]
@@ -57,9 +56,38 @@ CATEGORY_WEIGHTS = {
     "false_legitimacy": {"max": 8,  "per_phrase": 3},
 }
 
+URGENCY_MIN_PHRASES = 2
 
-def _phrase_analysis(text: str) -> dict:
-    # Rule-based phrase detection across 4 scam language categories.
+# Payment methods that are exclusively fraud — no legitimate charity uses these.
+STRONG_PAYMENT_SIGNALS = {"western union", "moneygram", "gift card"}
+
+
+def _build_payment_flag(detected_phrases: list[str]) -> str:
+    has_strong = any(p in STRONG_PAYMENT_SIGNALS for p in detected_phrases)
+    has_wire   = "wire transfer" in detected_phrases
+    phrases_str = ", ".join(detected_phrases[:3])
+
+    if has_strong:
+        return (
+            f"High-risk payment instructions found: {phrases_str} — "
+            f"Western Union, MoneyGram, and gift card payments are used exclusively "
+            f"in fraud. No legitimate charity accepts these. "
+            f"(Source: FTC, UK Charity Commission, ACNC guidance)"
+        )
+    if has_wire and not has_strong:
+        return (
+            f"Wire or bank transfer instructions found — normal for large institutional "
+            f"donations, but unusual if this page targets individual donors. "
+            f"Verify the organisation before proceeding."
+        )
+    return (
+        f"Unusual payment instructions found: {phrases_str} — "
+        f"verify this is appropriate before donating"
+    )
+
+
+def _phrase_analysis(text: str, suppress_urgency: bool = False) -> dict:
+    #Rule-based phrase detection.
 
     text_lower = text.lower()
     flags: list[str] = []
@@ -76,40 +104,47 @@ def _phrase_analysis(text: str) -> dict:
 
     for category, phrases in category_map.items():
         detected = [p for p in phrases if p in text_lower]
-        if detected:
-            weights = CATEGORY_WEIGHTS[category]
-            capped  = min(len(detected) * weights["per_phrase"], weights["max"])
-            categories_hit[category] = {
-                "phrases": detected,
-                "count":   len(detected),
-                "score":   capped,
-            }
-            all_detected.extend(detected)
-            total_risk += capped
+        if not detected:
+            continue
+
+        # Urgency: require 2+ phrases AND not suppressed
+        if category == "urgency":
+            if len(detected) < URGENCY_MIN_PHRASES:
+                logger.debug(
+                    "urgency: skipping — %d phrase(s) (%s), minimum is %d",
+                    len(detected), detected, URGENCY_MIN_PHRASES,
+                )
+                continue
+            if suppress_urgency:
+                logger.debug(
+                    "urgency: suppressed for Firestore-confirmed site — %s", detected
+                )
+                continue
+
+        weights = CATEGORY_WEIGHTS[category]
+        capped  = min(len(detected) * weights["per_phrase"], weights["max"])
+        categories_hit[category] = {"phrases": detected, "count": len(detected), "score": capped}
+        all_detected.extend(detected)
+        total_risk += capped
 
     if categories_hit.get("urgency"):
         flags.append(
             f"Urgency pressure language detected "
             f"({len(categories_hit['urgency']['phrases'])} phrase(s)) — "
-            f"scammers use time pressure to prevent careful thinking"
+            f"time pressure is a common tactic to prevent careful decision-making"
         )
     if categories_hit.get("payment_pressure"):
-        phrases_str = ", ".join(categories_hit["payment_pressure"]["phrases"][:3])
-        flags.append(
-            f"Unusual payment method references detected: {phrases_str} — "
-            f"legitimate charities do not request wire transfers or crypto"
-        )
+        flags.append(_build_payment_flag(categories_hit["payment_pressure"]["phrases"]))
     if categories_hit.get("emotional"):
         flags.append(
-            f"Emotional manipulation language detected "
-            f"({len(categories_hit['emotional']['phrases'])} phrase(s)) — "
-            f"common tactic in scam donation campaigns"
+            f"Emotionally manipulative language detected "
+            f"({len(categories_hit['emotional']['phrases'])} phrase(s))"
         )
     if categories_hit.get("false_legitimacy"):
         flags.append(
-            f"False legitimacy claims detected "
+            f"Unverifiable legitimacy claims detected "
             f"({len(categories_hit['false_legitimacy']['phrases'])} phrase(s)) — "
-            f"phrases like '100% goes to charity' are unverifiable red flags"
+            f"phrases like '100% goes to charity' cannot be independently verified"
         )
 
     return {
@@ -123,90 +158,52 @@ def _phrase_analysis(text: str) -> dict:
 
 
 def _ml_analysis(text: str, model) -> dict | None:
-    # ML model prediction using the trained urgency_model.pkl.
-
     try:
-        proba = model.predict_proba([text])[0]
-        classes = model.classes_.tolist()
-        scam_idx = classes.index("scam")
+        proba     = model.predict_proba([text])[0]
+        classes   = model.classes_.tolist()
+        scam_idx  = classes.index("scam")
         scam_prob = round(proba[scam_idx], 3)
 
         if scam_prob >= 0.85:
-            risk, verdict, confidence = 20, "HIGH RISK", "high"
+            risk, verdict = 20, "HIGH RISK"
         elif scam_prob >= 0.65:
-            risk, verdict, confidence = 12, "SUSPICIOUS", "medium"
+            risk, verdict = 12, "SUSPICIOUS"
         elif scam_prob >= 0.45:
-            risk, verdict, confidence = 6, "UNCERTAIN", "low"
+            risk, verdict = 6,  "UNCERTAIN"
         else:
-            risk, verdict, confidence = 0, "SAFE", "high"
+            risk, verdict = 0,  "SAFE"
 
         flags = []
         if scam_prob >= 0.65:
-            flags.append(
-                f"ML classifier detected scam language patterns "
-                f"(confidence: {round(scam_prob * 100)}%)"
-            )
-
-        logger.debug(
-            "ML urgency prediction: prob=%.3f verdict=%s risk=%d",
-            scam_prob, verdict, risk,
-        )
+            flags.append(f"ML classifier detected scam language patterns (confidence: {round(scam_prob * 100)}%)")
 
         return {
-            "ml_verdict":          verdict,
-            "ml_scam_probability": scam_prob,
-            "ml_confidence":       confidence,
-            "ml_risk":             risk,
-            "ml_flags":            flags,
+            "ml_verdict": verdict, "ml_scam_probability": scam_prob,
+            "ml_risk": risk, "ml_flags": flags,
         }
-
     except Exception as exc:
         logger.warning("ML urgency prediction failed: %s", exc)
         return None
 
 
-def analyze_urgency(text: str) -> dict:
-    # Analyses scraped page text for scam urgency language.
+def analyze_urgency(text: str, suppress_urgency: bool = False) -> dict:
+    #Analyses page text for scam urgency and payment pressure language.
 
     if not text:
         return {
-            "urgency_score":     0,
-            "detected_phrases":  [],
-            "categories_hit":    {},
-            "risk_contribution": 0,
-            "flags":             [],
-            "method":            "none",
+            "urgency_score": 0, "detected_phrases": [], "categories_hit": {},
+            "risk_contribution": 0, "flags": [], "method": "none",
         }
 
-    # Step 1: Phrase-based analysis (always runs)
-    phrase_result = _phrase_analysis(text)
-
-    # Step 2: ML analysis (runs if model exists)
-    model = _load_model()
-    ml_result = _ml_analysis(text, model) if model else None
+    phrase_result = _phrase_analysis(text, suppress_urgency=suppress_urgency)
+    model         = _load_model()
+    ml_result     = _ml_analysis(text, model) if model else None
 
     if ml_result:
-        # Combine: take the higher risk, merge flags, add ML metadata
-        combined_risk = max(
-            phrase_result["risk_contribution"],
-            ml_result["ml_risk"],
-        )
+        combined_risk  = max(phrase_result["risk_contribution"], ml_result["ml_risk"])
         combined_flags = phrase_result["flags"] + ml_result["ml_flags"]
-
-        # Deduplicate flags
         seen = set()
-        unique_flags = []
-        for f in combined_flags:
-            if f not in seen:
-                seen.add(f)
-                unique_flags.append(f)
-
-        logger.debug(
-            "Urgency combined: phrase_risk=%d ml_risk=%d final=%d",
-            phrase_result["risk_contribution"],
-            ml_result["ml_risk"],
-            combined_risk,
-        )
+        unique_flags = [f for f in combined_flags if not (f in seen or seen.add(f))]
 
         return {
             "urgency_score":          phrase_result["urgency_score"],
@@ -217,13 +214,6 @@ def analyze_urgency(text: str) -> dict:
             "method":                 "ml_and_phrase",
             "ml_verdict":             ml_result["ml_verdict"],
             "ml_scam_probability":    ml_result["ml_scam_probability"],
-            "ml_confidence":          ml_result["ml_confidence"],
         }
 
-    # ML not available so return phrase result only
-    logger.debug(
-        "Urgency analysis (phrase only): score=%d risk=%d",
-        phrase_result["urgency_score"],
-        phrase_result["risk_contribution"],
-    )
     return phrase_result

@@ -11,10 +11,25 @@ analytics_bp = Blueprint("analytics", __name__)
 
 
 def _normalise_verdict(verdict: str) -> str:
-    """Converts 'HIGH RISK' (legacy) and 'HIGH_RISK' (current) to a single form."""
-    return verdict.replace(" ", "_").upper() if verdict else ""
+    """
+    Normalises verdict strings to their canonical underscore form.
+
+    Legacy mappings
+    ---------------
+    'HIGH RISK'  → 'HIGH_RISK'
+    'SAFE'       → 'VERY_LOW_RISK'  (old 2-tier system used SAFE)
+
+    New 4-tier verdicts pass through unchanged.
+    """
+    if not verdict:
+        return ""
+    v = verdict.replace(" ", "_").upper()
+    if v == "SAFE":
+        return "VERY_LOW_RISK"
+    return v
 
 
+# Verdicts that warrant an operator alert / appear in the flagged feed
 _FLAGGED_VERDICTS = {"HIGH_RISK", "SUSPICIOUS"}
 
 
@@ -39,7 +54,8 @@ def platform_stats():
             "total_scans": 0,
             "high_risk": 0,
             "suspicious": 0,
-            "safe": 0,
+            "low_risk": 0,
+            "very_low_risk": 0,
         }), 500
 
 
@@ -67,11 +83,11 @@ def recent_scans():
         for doc in docs:
             data = doc.to_dict() or {}
             scans.append({
-                "scan_id": doc.id,
-                "domain": data.get("domain"),
-                "verdict": data.get("verdict"),
-                "score": data.get("score"),
-                "timestamp": data.get("timestamp"),
+                "scan_id":        doc.id,
+                "domain":         data.get("domain"),
+                "verdict":        data.get("verdict"),
+                "score":          data.get("score"),
+                "timestamp":      data.get("timestamp"),
                 "matched_crisis": data.get("matched_crisis"),
             })
 
@@ -96,11 +112,11 @@ def crisis_stats():
         for doc in docs:
             data = doc.to_dict() or {}
             crises.append({
-                "crisis_id": doc.id,
-                "title": data.get("title", ""),
+                "crisis_id":          doc.id,
+                "title":              data.get("title", ""),
                 "donation_scam_count": data.get("donation_scam_count", 0),
-                "severity": data.get("severity", ""),
-                "status": data.get("status", ""),
+                "severity":           data.get("severity", ""),
+                "status":             data.get("status", ""),
             })
 
         crises.sort(key=lambda x: x["donation_scam_count"], reverse=True)
@@ -141,33 +157,44 @@ def top_flags():
 @analytics_bp.route("/analytics/verdict-breakdown", methods=["GET"])
 def verdict_breakdown():
     """
-    Returns a count of scans per verdict, normalised so legacy 'HIGH RISK'
-    and new 'HIGH_RISK' documents are counted together.
+    Returns a count of scans per verdict tier, normalised across legacy and
+    current verdict strings.
+
+    4-tier breakdown:
+        high_risk     — score 80–100
+        suspicious    — score 50–79
+        low_risk      — score 20–49
+        very_low_risk — score 0–19  (includes legacy 'SAFE' documents)
     """
     try:
         db = get_db()
         if not db:
-            return jsonify({"high_risk": 0, "suspicious": 0, "safe": 0, "total": 0}), 200
+            return jsonify({
+                "high_risk": 0, "suspicious": 0,
+                "low_risk": 0, "very_low_risk": 0, "total": 0,
+            }), 200
 
         counts = {
-            "HIGH_RISK": 0,
-            "SUSPICIOUS": 0,
-            "SAFE": 0,
+            "HIGH_RISK":     0,
+            "SUSPICIOUS":    0,
+            "LOW_RISK":      0,
+            "VERY_LOW_RISK": 0,
         }
 
         total = 0
         for doc in db.collection("scan_results").stream():
-            data = doc.to_dict() or {}
+            data    = doc.to_dict() or {}
             verdict = _normalise_verdict(data.get("verdict", ""))
             if verdict in counts:
                 counts[verdict] += 1
             total += 1
 
         return jsonify({
-            "high_risk": counts["HIGH_RISK"],
-            "suspicious": counts["SUSPICIOUS"],
-            "safe": counts["SAFE"],
-            "total": total,
+            "high_risk":     counts["HIGH_RISK"],
+            "suspicious":    counts["SUSPICIOUS"],
+            "low_risk":      counts["LOW_RISK"],
+            "very_low_risk": counts["VERY_LOW_RISK"],
+            "total":         total,
         }), 200
 
     except Exception as exc:
@@ -177,7 +204,22 @@ def verdict_breakdown():
 
 @analytics_bp.route("/analytics/flagged-scans", methods=["GET"])
 def flagged_scans():
-    """Returns recent scans whose verdict is HIGH_RISK or SUSPICIOUS."""
+    """
+    Returns recent scans whose verdict is HIGH_RISK or SUSPICIOUS.
+
+    BUG FIX: Previous implementation streamed ALL scan_results and filtered
+    in Python. For large collections this is O(n) with no early termination —
+    you'd stream 100,000 documents to return 20 flagged ones.
+
+    Fixed: use server-side Firestore `where` filters for each flagged verdict,
+    then merge and sort the results in Python. This is O(flagged_count) instead
+    of O(total_count). We run two separate queries (one per verdict) because
+    Firestore's `in` operator on the same field with `order_by` requires a
+    composite index that may not exist in all deployments.
+
+    LOW_RISK and VERY_LOW_RISK are intentionally excluded — they do not
+    represent actionable fraud signals for operators.
+    """
     try:
         db = get_db()
         if not db:
@@ -188,25 +230,63 @@ def flagged_scans():
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
+        from google.cloud.firestore_v1.base_query import FieldFilter
+
         scans: list[dict] = []
-        for doc in db.collection("scan_results").order_by("timestamp", direction="DESCENDING").stream():
-            data = doc.to_dict() or {}
-            verdict = _normalise_verdict(data.get("verdict", ""))
-            if verdict not in _FLAGGED_VERDICTS:
+
+        # Query each flagged verdict separately to avoid composite index requirement
+        for verdict_value in ("HIGH_RISK", "SUSPICIOUS"):
+            docs = (
+                db.collection("scan_results")
+                .where(filter=FieldFilter("verdict", "==", verdict_value))
+                .order_by("timestamp", direction="DESCENDING")
+                .limit(limit)
+                .stream()
+            )
+            for doc in docs:
+                data    = doc.to_dict() or {}
+                # Also accept legacy spaced variants stored in old documents
+                normalised = _normalise_verdict(data.get("verdict", ""))
+                if normalised not in _FLAGGED_VERDICTS:
+                    continue
+                scans.append({
+                    "scan_id":        doc.id,
+                    "domain":         data.get("domain"),
+                    "url":            data.get("url"),
+                    "verdict":        data.get("verdict"),
+                    "score":          data.get("score"),
+                    "timestamp":      data.get("timestamp"),
+                    "matched_crisis": data.get("matched_crisis"),
+                })
+
+        # Also sweep for legacy "HIGH RISK" (space variant) documents.
+        # These are rare but present in older databases.
+        for legacy_verdict in ("HIGH RISK", "SAFE"):
+            normalised = _normalise_verdict(legacy_verdict)
+            if normalised not in _FLAGGED_VERDICTS:
                 continue
+            docs = (
+                db.collection("scan_results")
+                .where(filter=FieldFilter("verdict", "==", legacy_verdict))
+                .order_by("timestamp", direction="DESCENDING")
+                .limit(limit)
+                .stream()
+            )
+            for doc in docs:
+                data = doc.to_dict() or {}
+                scans.append({
+                    "scan_id":        doc.id,
+                    "domain":         data.get("domain"),
+                    "url":            data.get("url"),
+                    "verdict":        data.get("verdict"),
+                    "score":          data.get("score"),
+                    "timestamp":      data.get("timestamp"),
+                    "matched_crisis": data.get("matched_crisis"),
+                })
 
-            scans.append({
-                "scan_id": doc.id,
-                "domain": data.get("domain"),
-                "url": data.get("url"),
-                "verdict": data.get("verdict"),
-                "score": data.get("score"),
-                "timestamp": data.get("timestamp"),
-                "matched_crisis": data.get("matched_crisis"),
-            })
-
-            if len(scans) >= limit:
-                break
+        # Sort combined results by timestamp descending, then apply limit
+        scans.sort(key=lambda s: s.get("timestamp") or "", reverse=True)
+        scans = scans[:limit]
 
         return jsonify({"scans": scans, "count": len(scans)}), 200
 

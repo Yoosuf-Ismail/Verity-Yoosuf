@@ -1,4 +1,4 @@
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request
@@ -9,16 +9,13 @@ from app.services.blacklist_checker import check_blacklists
 from app.services.crisis_checker import check_crisis_timeline
 from app.services.crypto_checker import check_crypto_wallets
 from app.services.database_service import (
-    check_if_verified_charity,
-    get_charities_for_crisis,
-    get_verified_charities,
-    increment_crisis_scam_count,
-    save_scan_result,
+    check_if_verified_charity, get_charities_for_crisis,
+    get_verified_charities, increment_crisis_scam_count, save_scan_result,
 )
 from app.services.domain_checker import check_domain
 from app.services.domain_similarity import check_domain_similarity
 from app.services.org_info_checker import check_org_info
-from app.services.risk_scoring import calculate_risk_score
+from app.services.risk_scoring import calculate_risk_score, calculate_confidence
 from app.services.ssl_checker import check_ssl
 from app.services.urgency_analyzer import analyze_urgency
 from app.services.url_validator import validate_url
@@ -26,82 +23,56 @@ from app.services.web_scanner import scrape_webpage
 from app.utils.helper_functions import safe_run
 from app.utils.logger import get_logger
 from app.utils.translations import (
-    VerdictCode,
-    CharityContextCode,
-    SummaryCode,
-    DisclaimerCode,
-    SUPPORTED_LANGUAGES,
-    is_supported_language,
+    VerdictCode, CharityContextCode, SummaryCode, DisclaimerCode,
+    SUPPORTED_LANGUAGES, is_supported_language,
 )
 
 logger = get_logger(__name__)
-
 scan_bp = Blueprint("scan", __name__)
 
-SUPPORTED_LANGUAGE_NAMES = {
-    "en": "English",
-    "si": "Sinhala",
-}
+SUPPORTED_LANGUAGE_NAMES = {"en": "English", "si": "Sinhala"}
 
-
-# ── Module error codes ────────────────────────────────────────────────────────
 
 class ErrorCode:
-    SCRAPE_FAILED        = "SCRAPE_FAILED"
-    DEPENDENCY_MISSING   = "DEPENDENCY_MISSING"
-    MODULE_TIMEOUT       = "MODULE_TIMEOUT"
-    MODULE_ERROR         = "MODULE_ERROR"
-    DB_UNREACHABLE       = "DB_UNREACHABLE"
-    BLACKLIST_TIMEOUT    = "BLACKLIST_TIMEOUT"
-    SSL_UNREACHABLE      = "SSL_UNREACHABLE"
-    DOMAIN_LOOKUP_FAILED = "DOMAIN_LOOKUP_FAILED"
+    SCRAPE_FAILED      = "SCRAPE_FAILED"
+    DEPENDENCY_MISSING = "DEPENDENCY_MISSING"
+    MODULE_TIMEOUT     = "MODULE_TIMEOUT"
+    MODULE_ERROR       = "MODULE_ERROR"
+    BLACKLIST_TIMEOUT  = "BLACKLIST_TIMEOUT"
+    SSL_UNREACHABLE    = "SSL_UNREACHABLE"
 
-
-# ── Module status helpers ─────────────────────────────────────────────────────
 
 def _module_ok(result: dict) -> dict:
     return {"status": "ok", "error_code": None, "error_message": None, **result}
 
-
 def _module_failed(error_code: str, error_message: str, risk_contribution: int = 0) -> dict:
     return {
-        "status":            "failed",
-        "error_code":        error_code,
-        "error_message":     error_message,
-        "risk_contribution": risk_contribution,
-        "flags":             [],
+        "status": "failed", "error_code": error_code,
+        "error_message": error_message, "risk_contribution": risk_contribution, "flags": [],
     }
-
 
 def _module_skipped(reason: str = "Page text unavailable") -> dict:
     return {
-        "status":            "skipped",
-        "error_code":        ErrorCode.DEPENDENCY_MISSING,
-        "error_message":     reason,
-        "risk_contribution": 0,
-        "flags":             [],
+        "status": "skipped", "error_code": ErrorCode.DEPENDENCY_MISSING,
+        "error_message": reason, "risk_contribution": 0, "flags": [],
     }
 
-
 def _classify_module_result(name: str, result: dict) -> dict:
-    """Attaches a status envelope to a raw module result dict."""
     if result is None:
         return _module_failed(ErrorCode.MODULE_ERROR, f"{name} returned no result")
     error = result.get("error")
     if not error:
         return _module_ok(result)
-    error_lower = str(error).lower()
-    if "could not be reached" in error_lower or "ssl check skipped" in error_lower:
+    el = str(error).lower()
+    if "could not be reached" in el or "ssl check skipped" in el:
         return {**result, "status": "skipped",
                 "error_code": ErrorCode.SSL_UNREACHABLE, "error_message": error}
-    if "timeout" in error_lower:
+    if "timeout" in el:
         return {**result, "status": "failed",
                 "error_code": ErrorCode.MODULE_TIMEOUT, "error_message": error}
     return {**result, "status": "failed",
             "error_code": ErrorCode.MODULE_ERROR, "error_message": error}
 
-
-# ── Scan status derivation ────────────────────────────────────────────────────
 
 _NON_CRITICAL = {"urgency", "crypto", "org_info", "similarity", "crisis", "ssl"}
 _CRITICAL     = {"url_validation", "scraper", "domain"}
@@ -114,10 +85,8 @@ def _derive_scan_status(module_statuses: dict) -> tuple[str, bool, list[str]]:
         if info.get("status") == "failed" and ec and ec not in warning_codes:
             warning_codes.append(ec)
 
-    scraper_failed = module_statuses.get("scraper", {}).get("status") == "failed"
-    domain_failed  = module_statuses.get("domain",  {}).get("status") == "failed"
-
-    if scraper_failed and domain_failed:
+    if (module_statuses.get("scraper", {}).get("status") == "failed" and
+            module_statuses.get("domain", {}).get("status") == "failed"):
         return "failed", False, warning_codes
 
     critical_failed = any(
@@ -127,95 +96,53 @@ def _derive_scan_status(module_statuses: dict) -> tuple[str, bool, list[str]]:
         module_statuses.get(m, {}).get("status") in ("failed", "skipped")
         for m in _NON_CRITICAL
     )
-
     if critical_failed or any_issues or warning_codes:
         return "partial", False, warning_codes
-
     return "complete", True, warning_codes
 
-
-def _calculate_confidence(module_statuses: dict, score: int, flags: list) -> str:
-    scraper_ok   = module_statuses.get("scraper",   {}).get("status") == "ok"
-    domain_ok    = module_statuses.get("domain",    {}).get("status") == "ok"
-    blacklist_ok = module_statuses.get("blacklist", {}).get("status") == "ok"
-
-    failed_count = sum(1 for i in module_statuses.values() if i.get("status") == "failed")
-    skipped_text = sum(
-        1 for m in ("urgency", "crypto", "org_info")
-        if module_statuses.get(m, {}).get("status") == "skipped"
-    )
-
-    if not scraper_ok and skipped_text >= 2:
-        return "low"
-    if failed_count >= 3:
-        return "low"
-    if not domain_ok:
-        return "low"
-    if failed_count >= 1:
-        return "medium"
-    if score >= 40 and len(flags) >= 3 and scraper_ok:
-        return "high"
-    if score == 0 and failed_count == 0:
-        return "high"
-    if domain_ok and blacklist_ok:
-        return "high" if scraper_ok else "medium"
-    return "medium"
-
-
-# ── Summary / verdict helpers ─────────────────────────────────────────────────
 
 def _clean_domain_for_lookup(domain: str) -> str:
     return domain.lower().replace("www.", "").split(":")[0].strip()
 
-
 def _get_relevant_charities(matched_crisis_id: str | None, score: int) -> list:
     if score < 20:
         return []
-    if not matched_crisis_id:
-        return get_verified_charities()
-    return get_charities_for_crisis(matched_crisis_id)
-
+    return (
+        get_charities_for_crisis(matched_crisis_id)
+        if matched_crisis_id else get_verified_charities()
+    )
 
 def _resolve_summary(
-    score: int,
-    verdict_code: str,
-    flags: list,
-    is_verified: bool,
-    scan_complete: bool,
+    score: int, verdict_code: str, flags: list,
+    is_verified: bool, scan_complete: bool,
 ) -> tuple[str, dict]:
     if is_verified:
         return SummaryCode.VERIFIED, {}
-
-    if verdict_code == VerdictCode.SAFE:
+    if verdict_code == VerdictCode.VERY_LOW_RISK:
         if not scan_complete:
-            return SummaryCode.SAFE_INCOMPLETE, {}
+            return SummaryCode.VERY_LOW_INCOMPLETE, {}
         if not flags or all("org info" in f.lower() for f in flags):
-            return SummaryCode.SAFE_CLEAN, {}
-        return SummaryCode.SAFE_MINOR, {}
-
+            return SummaryCode.VERY_LOW_RISK, {}
+        return SummaryCode.VERY_LOW_MINOR, {}
+    if verdict_code == VerdictCode.LOW_RISK:
+        return SummaryCode.LOW_RISK, {"count": len(flags)}
     if verdict_code == VerdictCode.SUSPICIOUS:
         return SummaryCode.SUSPICIOUS, {"count": len(flags)}
-
     return SummaryCode.HIGH_RISK, {"count": len(flags), "score": score}
 
-
 def _resolve_verdict_code(score: int) -> str:
-    if score >= 40:
-        return VerdictCode.HIGH_RISK
-    if score >= 20:
-        return VerdictCode.SUSPICIOUS
-    return VerdictCode.SAFE
-
+    from app.services.risk_scoring import get_thresholds
+    high, suspicious, low, _ = get_thresholds()
+    if score >= high:       return VerdictCode.HIGH_RISK
+    if score >= suspicious: return VerdictCode.SUSPICIOUS
+    if score >= low:        return VerdictCode.LOW_RISK
+    return VerdictCode.VERY_LOW_RISK
 
 def _resolve_charity_context(is_verified: bool, score: int) -> str:
-    if is_verified:
-        return CharityContextCode.VERIFIED
-    if score >= 40:
-        return CharityContextCode.ALTERNATIVE
-    if score >= 20:
-        return CharityContextCode.SUGGESTION
+    if is_verified:  return CharityContextCode.VERIFIED
+    if score >= 50:  return CharityContextCode.ALTERNATIVE
+    if score >= 20:  return CharityContextCode.SUGGESTION
     return CharityContextCode.NONE
-
 
 def _resolve_user_id() -> str:
     token = _get_token_from_request()
@@ -225,8 +152,6 @@ def _resolve_user_id() -> str:
             return payload["user_id"]
     return "guest"
 
-
-# ── Main scan route ───────────────────────────────────────────────────────────
 
 @scan_bp.route("/scan", methods=["POST"])
 @rate_limit(limit=60, window=3600)
@@ -244,6 +169,7 @@ def scan_url():
     logger.info("Scan: url=%s user=%s lang=%s", url, user_id, lang)
 
     module_statuses: dict = {}
+    _default = {"risk_contribution": 0, "flags": [], "error": "Module failed"}
 
     # ── STEP 1: Validate URL ──────────────────────────────────────────────────
     validation = validate_url(url)
@@ -253,102 +179,118 @@ def scan_url():
     module_statuses["url_validation"] = _module_ok(
         {"risk_contribution": validation.get("risk_contribution", 0)}
     )
-    domain = validation["domain"]
-    url    = validation["url"]
+    domain       = validation["domain"]
+    url          = validation["url"]
+    clean_domain = _clean_domain_for_lookup(domain)
 
-    # ── STEP 2: Scrape webpage ────────────────────────────────────────────────
-    scrape_result = safe_run(
-        scrape_webpage, url,
-        default={"text": "", "title": "", "links": [], "error": "Scrape failed"},
-        label="web_scanner",
-    )
-    scrape_ok = bool(scrape_result.get("text", ""))
-    page_text = scrape_result.get("text", "")
+    # ── PHASE A: Concurrent checks ────────────────────────────────────────────
+    with ThreadPoolExecutor(max_workers=6) as executor:
+
+        f_scrape     = executor.submit(lambda: safe_run(
+            scrape_webpage, url,
+            default={"text": "", "contact_text": "", "title": "", "links": [], "error": "Scrape failed"},
+            label="web_scanner",
+        ))
+        f_domain     = executor.submit(lambda: safe_run(
+            check_domain, domain, default=_default, label="domain_checker",
+        ))
+        f_ssl        = executor.submit(lambda: safe_run(
+            check_ssl, domain, default=_default, label="ssl_checker",
+        ))
+        f_blacklist  = executor.submit(lambda: safe_run(
+            check_blacklists, url, default=_default, label="blacklist_checker",
+        ))
+        f_similarity = executor.submit(lambda: safe_run(
+            check_domain_similarity, domain,
+            default={"risk_contribution": 0, "flags": []}, label="domain_similarity",
+        ))
+
+        def _run_org_info():
+            sr       = f_scrape.result()
+            combined = (sr.get("text", "") + " " + sr.get("contact_text", "")).strip()
+            return safe_run(
+                check_org_info, combined, clean_domain,
+                default=_default, label="org_info_checker",
+            )
+
+        f_org_info = executor.submit(_run_org_info)
+
+        scrape_result     = f_scrape.result()
+        domain_result     = f_domain.result()
+        ssl_result        = f_ssl.result()
+        blacklist_result  = f_blacklist.result()
+        similarity_result = f_similarity.result()
+        org_info_result   = f_org_info.result()
+
+    # ── Process scrape ────────────────────────────────────────────────────────
+    scrape_ok    = bool(scrape_result.get("text", ""))
+    page_text    = scrape_result.get("text", "")
+    contact_text = scrape_result.get("contact_text", "")
+    scraper_failed = not scrape_ok
 
     if not scrape_ok:
-        err_msg = scrape_result.get("error") or "No page content retrieved"
-        module_statuses["scraper"] = _module_failed(ErrorCode.SCRAPE_FAILED, err_msg)
+        module_statuses["scraper"] = _module_failed(
+            ErrorCode.SCRAPE_FAILED,
+            scrape_result.get("error") or "No page content retrieved",
+        )
     else:
-        module_statuses["scraper"] = _module_ok({"page_length": len(page_text)})
+        module_statuses["scraper"] = _module_ok({
+            "page_length": len(page_text), "contact_length": len(contact_text),
+        })
 
-    # ── STEP 3: Run independent modules in parallel ───────────────────────────
-    # ssl, domain, and blacklist do not depend on each other or on scraped text.
-    # Running them concurrently cuts their combined wall-clock time to the
-    # slowest single module rather than the sum of all three.
-    _default = {"risk_contribution": 0, "flags": [], "error": "Module failed"}
+    module_statuses["domain"]     = _classify_module_result("domain",     domain_result)
+    module_statuses["ssl"]        = _classify_module_result("ssl",        ssl_result)
+    module_statuses["similarity"] = _classify_module_result("similarity", similarity_result)
+    module_statuses["org_info"]   = _classify_module_result("org_info",   org_info_result)
 
-    def _run_ssl():
-        return safe_run(check_ssl, domain, default=_default, label="ssl_checker")
-
-    def _run_domain():
-        return safe_run(check_domain, domain, default=_default, label="domain_checker")
-
-    def _run_blacklist():
-        return safe_run(check_blacklists, url, default=_default, label="blacklist_checker")
-
-    ssl_result      = _default.copy()
-    domain_result   = _default.copy()
-    blacklist_result = _default.copy()
-
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        future_ssl       = executor.submit(_run_ssl)
-        future_domain    = executor.submit(_run_domain)
-        future_blacklist = executor.submit(_run_blacklist)
-
-        ssl_result       = future_ssl.result()
-        domain_result    = future_domain.result()
-        blacklist_result = future_blacklist.result()
-
-    module_statuses["ssl"] = _classify_module_result("ssl", ssl_result)
-    module_statuses["domain"] = _classify_module_result("domain", domain_result)
-
-    _bl_err = (blacklist_result or {}).get("error", "")
-    if _bl_err and "timeout" in str(_bl_err).lower():
+    bl_err = (blacklist_result or {}).get("error", "")
+    if bl_err and "timeout" in str(bl_err).lower():
         module_statuses["blacklist"] = {
-            **blacklist_result,
-            "status": "failed",
-            "error_code": ErrorCode.BLACKLIST_TIMEOUT,
-            "error_message": _bl_err,
+            **blacklist_result, "status": "failed",
+            "error_code": ErrorCode.BLACKLIST_TIMEOUT, "error_message": bl_err,
         }
     else:
         module_statuses["blacklist"] = _classify_module_result("blacklist", blacklist_result)
 
-    # ── STEP 4: Text-dependent modules ────────────────────────────────────────
-    # These require page_text from the scraper so cannot run in parallel with Step 3.
-    _skip_msg = "Page text unavailable — scrape failed"
-    if scrape_ok:
-        crypto_result  = safe_run(check_crypto_wallets, page_text, default=_default, label="crypto_checker")
-        urgency_result = safe_run(analyze_urgency,      page_text, default=_default, label="urgency_analyzer")
-        org_info_result = safe_run(check_org_info,      page_text, default=_default, label="org_info_checker")
-        module_statuses["crypto"]   = _classify_module_result("crypto",   crypto_result)
-        module_statuses["urgency"]  = _classify_module_result("urgency",  urgency_result)
-        module_statuses["org_info"] = _classify_module_result("org_info", org_info_result)
-    else:
-        crypto_result   = {"risk_contribution": 0, "flags": []}
-        urgency_result  = {"risk_contribution": 0, "flags": []}
-        org_info_result = {"risk_contribution": 0, "flags": []}
-        module_statuses["crypto"]   = _module_skipped(_skip_msg)
-        module_statuses["urgency"]  = _module_skipped(_skip_msg)
-        module_statuses["org_info"] = _module_skipped(_skip_msg)
-        logger.warning("Scrape failed for %s — text-dependent modules skipped", url)
-
-    # ── STEP 5: Domain similarity and crisis (fast, no external calls) ────────
-    similarity_result = safe_run(
-        check_domain_similarity, domain,
-        default={"risk_contribution": 0, "flags": []},
-        label="domain_similarity",
+    is_firestore_confirmed = (
+        bool(org_info_result.get("matched_charity"))
+        and not org_info_result.get("impersonation_flag", False)
     )
-    module_statuses["similarity"] = _classify_module_result("similarity", similarity_result)
 
+    # ── PHASE B: Crisis ───────────────────────────────────────────────────────
     registered_date = domain_result.get("registered_date")
     crisis_result = safe_run(
         check_crisis_timeline, domain, registered_date,
-        default={"risk_contribution": 0, "flags": [], "matched_crisis": None, "matched_crisis_id": None},
+        default={
+            "risk_contribution": 0, "flags": [],
+            "matched_crisis": None, "matched_crisis_id": None,
+        },
         label="crisis_checker",
     )
     module_statuses["crisis"] = _classify_module_result("crisis", crisis_result)
 
-    # ── STEP 6: Single unified risk score call ────────────────────────────────
+    # ── PHASE C: Text-dependent modules ───────────────────────────────────────
+    _skip_msg = "Page text unavailable — scrape failed"
+    if scrape_ok:
+        crypto_result  = safe_run(
+            check_crypto_wallets, page_text, default=_default, label="crypto_checker",
+        )
+        urgency_result = safe_run(
+            analyze_urgency, page_text, is_firestore_confirmed,
+            default=_default, label="urgency_analyzer",
+        )
+        module_statuses["crypto"]  = _classify_module_result("crypto",  crypto_result)
+        module_statuses["urgency"] = _classify_module_result("urgency", urgency_result)
+    else:
+        crypto_result  = {"risk_contribution": 0, "flags": []}
+        urgency_result = {"risk_contribution": 0, "flags": []}
+        for mod in ("crypto", "urgency"):
+            module_statuses[mod] = _module_skipped(_skip_msg)
+        logger.warning("Scrape failed for %s — text modules skipped", url)
+
+    # ── Risk score ────────────────────────────────────────────────────────────
+    scan_status, scan_complete, warning_codes = _derive_scan_status(module_statuses)
+
     risk = calculate_risk_score(
         ssl=ssl_result,
         domain=domain_result,
@@ -359,40 +301,41 @@ def scan_url():
         org_info=org_info_result,
         similarity=similarity_result,
         crisis=crisis_result,
+        scan_complete=scan_complete,
+        scraper_failed=scraper_failed,
+        module_statuses=module_statuses,
     )
-
-    # ── STEP 7: Derive scan-level state ───────────────────────────────────────
-    scan_status, scan_complete, warning_codes = _derive_scan_status(module_statuses)
 
     verdict_code = _resolve_verdict_code(risk["score"])
 
-    if not scan_complete and verdict_code == VerdictCode.SAFE and not scrape_ok:
+    if not scan_complete and verdict_code == VerdictCode.VERY_LOW_RISK and not scrape_ok:
         risk["flags"].append(
-            "Page content could not be retrieved — result is based on domain checks only"
+            "Page content could not be retrieved — result based on domain checks only"
         )
 
-    # ── STEP 8: Verified charity lookup ───────────────────────────────────────
-    clean_domain        = _clean_domain_for_lookup(domain)
+    # ── Verified charity lookup ───────────────────────────────────────────────
     is_verified_charity = safe_run(
         check_if_verified_charity, clean_domain,
         default=None, label="check_if_verified_charity",
     )
-
-    # ── STEP 9: Charity context ───────────────────────────────────────────────
     matched_crisis_id  = crisis_result.get("matched_crisis_id")
     relevant_charities = _get_relevant_charities(matched_crisis_id, risk["score"])
     charity_context    = _resolve_charity_context(bool(is_verified_charity), risk["score"])
 
-    # ── STEP 10: Human summary ────────────────────────────────────────────────
     summary_code, summary_params = _resolve_summary(
         risk["score"], verdict_code, risk["flags"],
         bool(is_verified_charity), scan_complete,
     )
 
-    # ── STEP 11: Confidence ───────────────────────────────────────────────────
-    confidence = _calculate_confidence(module_statuses, risk["score"], risk["flags"])
+    # Confidence now calculated in risk_scoring with full context
+    confidence = calculate_confidence(
+        module_statuses=module_statuses,
+        score=risk["score"],
+        flags=risk["flags"],
+        is_verified_charity=is_verified_charity,
+        scan_complete=scan_complete,
+    )
 
-    # ── STEP 12: Disclaimer ───────────────────────────────────────────────────
     failed_module_names  = [n for n, i in module_statuses.items() if i.get("status") == "failed"]
     skipped_module_names = [n for n, i in module_statuses.items() if i.get("status") == "skipped"]
 
@@ -403,41 +346,36 @@ def scan_url():
         disclaimer_code   = DisclaimerCode.STANDARD
         disclaimer_params = {}
 
-    # ── STEP 13: Build result document ───────────────────────────────────────
     scan_document = {
-        "url":               url,
-        "domain":            domain,
-        "timestamp":         datetime.now(timezone.utc).isoformat(),
-        "user_id":           user_id,
-        "language":          lang,
-        "language_name":     SUPPORTED_LANGUAGE_NAMES.get(lang, lang),
-        "score":             risk["score"],
-
-        "verdict":                verdict_code,
-        "charity_context":        charity_context,
-        "human_summary_code":     summary_code,
-        "human_summary_params":   summary_params,
-        "disclaimer_code":        disclaimer_code,
-        "disclaimer_params":      disclaimer_params,
-
-        "scan_status":       scan_status,
-        "scan_complete":     scan_complete,
-        "warning_codes":     warning_codes,
-        "confidence":        confidence,
-
-        "flags":             risk["flags"],
-        "breakdown":         risk["breakdown"],
+        "url":             url,
+        "domain":          domain,
+        "timestamp":       datetime.now(timezone.utc).isoformat(),
+        "user_id":         user_id,
+        "language":        lang,
+        "language_name":   SUPPORTED_LANGUAGE_NAMES.get(lang, lang),
+        "score":           risk["score"],
+        "verdict":         verdict_code,
+        "charity_context": charity_context,
+        "human_summary_code":   summary_code,
+        "human_summary_params": summary_params,
+        "disclaimer_code":      disclaimer_code,
+        "disclaimer_params":    disclaimer_params,
+        "scan_status":    scan_status,
+        "scan_complete":  scan_complete,
+        "warning_codes":  warning_codes,
+        "confidence":     confidence,
+        "flags":          risk["flags"],
+        "breakdown":      risk["breakdown"],
+        "cross_module_notes": risk.get("cross_module_notes", []),
         "matched_crisis":    crisis_result.get("matched_crisis"),
         "matched_crisis_id": matched_crisis_id,
-        "is_verified_charity":   is_verified_charity,
-        "show_charities":        charity_context != CharityContextCode.NONE,
-        "verified_charities":    relevant_charities,
-
-        "module_statuses":   module_statuses,
-        "failed_modules":    failed_module_names,
-        "skipped_modules":   skipped_module_names,
-        "partial_results":   scan_status != "complete",
-
+        "is_verified_charity":  is_verified_charity,
+        "show_charities":       charity_context != CharityContextCode.NONE,
+        "verified_charities":   relevant_charities,
+        "module_statuses":  module_statuses,
+        "failed_modules":   failed_module_names,
+        "skipped_modules":  skipped_module_names,
+        "partial_results":  scan_status != "complete",
         "details": {
             "ssl":        ssl_result,
             "domain":     domain_result,
@@ -449,25 +387,22 @@ def scan_url():
             "similarity": similarity_result,
             "crisis":     crisis_result,
         },
-        "page_title":   scrape_result.get("title", ""),
+        "page_title":  scrape_result.get("title", ""),
         "scrape_error": scrape_result.get("error"),
     }
 
-    # ── STEP 14: Save to Firestore ────────────────────────────────────────────
     scan_id = save_scan_result(scan_document)
     if scan_id is None:
-        logger.error("Failed to save scan result for url=%s", url)
         scan_document["scan_id"] = None
         scan_document["db_error"] = "Scan result could not be saved"
     else:
         scan_document["scan_id"] = scan_id
         logger.info(
-            "Scan saved: id=%s score=%d verdict=%s scan_status=%s domain=%s user=%s",
-            scan_id, risk["score"], verdict_code, scan_status, domain, user_id,
+            "Scan saved: id=%s score=%d verdict=%s domain=%s user=%s",
+            scan_id, risk["score"], verdict_code, domain, user_id,
         )
 
-    # ── STEP 15: Increment crisis scam counter ────────────────────────────────
-    if matched_crisis_id and risk["score"] >= 40:
+    if matched_crisis_id and risk["score"] >= 80:
         safe_run(
             increment_crisis_scam_count, matched_crisis_id,
             default=None, label="increment_crisis_scam_count",
