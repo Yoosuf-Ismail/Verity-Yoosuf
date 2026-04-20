@@ -196,16 +196,24 @@ def _parse_rdap_response(data: dict, domain: str) -> dict:
         risk += 4
         flags.append(f"Domain registered {age_days} days ago — under 1 year old")
 
-    if days_until_expiry is not None and days_until_expiry < 90:
-        risk += 10
+    if days_until_expiry is not None and days_until_expiry < 30:
+        risk += 8
         flags.append(
-            f"Domain expires in {days_until_expiry} days and has not been renewed — "
-            f"established charities typically renew years in advance"
+            f"Domain expires in {days_until_expiry} days — renewal is urgently overdue"
+        )
+    elif days_until_expiry is not None and days_until_expiry < 90:
+        risk += 3
+        flags.append(
+            f"Domain expires in {days_until_expiry} days — "
+            f"established organisations typically renew well in advance"
         )
 
     if any(sus in registrar.lower() for sus in SUSPICIOUS_REGISTRARS):
-        risk += 3
-        flags.append(f"Registered with a budget registrar: {registrar}")
+        risk += 1
+        flags.append(
+            f"Registered with a commonly used low-cost registrar ({registrar}) — "
+            f"minor signal only, many legitimate organisations use these"
+        )
 
     return {
         "domain_age_days":   age_days,

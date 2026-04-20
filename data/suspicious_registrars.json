@@ -1,0 +1,8 @@
+{
+  "document_id": "suspicious_registrars",
+  "description": "Low-cost domain registrars frequently used for throwaway scam domains. This is a WEAK signal (+1 only) — many legitimate organisations use these registrars. Listed here so it can be updated without a code deploy.",
+  "items": [
+    "namecheap", "godaddy", "publicdomainregistry",
+    "namebright", "registrar.eu", "enom", "name.com", "dynadot"
+  ]
+}

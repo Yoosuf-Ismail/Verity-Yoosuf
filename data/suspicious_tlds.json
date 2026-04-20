@@ -1,0 +1,11 @@
+{
+  "document_id": "suspicious_tlds",
+  "description": "Domain extensions associated with scam and phishing sites. Update here to add new TLDs without a code deployment.",
+  "items": [
+    ".cyou", ".xyz", ".top", ".click", ".loan", ".win", ".gq",
+    ".ml", ".cf", ".ga", ".tk", ".buzz", ".monster", ".cfd",
+    ".sbs", ".beauty", ".hair", ".makeup", ".skin",
+    ".download", ".racing", ".review", ".science",
+    ".party", ".date", ".trade", ".accountant"
+  ]
+}

@@ -104,13 +104,37 @@ def _derive_scan_status(module_statuses: dict) -> tuple[str, bool, list[str]]:
 def _clean_domain_for_lookup(domain: str) -> str:
     return domain.lower().replace("www.", "").split(":")[0].strip()
 
-def _get_relevant_charities(matched_crisis_id: str | None, score: int) -> list:
+
+def _get_relevant_charities(
+    matched_crisis_id: str | None,
+    score: int,
+    is_confirmed_phishing: bool,
+) -> list:
+    if is_confirmed_phishing:
+        return []
     if score < 20:
         return []
     return (
         get_charities_for_crisis(matched_crisis_id)
         if matched_crisis_id else get_verified_charities()
     )
+
+
+def _resolve_charity_context(
+    is_verified: bool,
+    score: int,
+    is_confirmed_phishing: bool,
+) -> str:
+    if is_confirmed_phishing:
+        return CharityContextCode.NONE
+    if is_verified:
+        return CharityContextCode.VERIFIED
+    if score >= 50:
+        return CharityContextCode.ALTERNATIVE
+    if score >= 20:
+        return CharityContextCode.SUGGESTION
+    return CharityContextCode.NONE
+
 
 def _resolve_summary(
     score: int, verdict_code: str, flags: list,
@@ -137,12 +161,6 @@ def _resolve_verdict_code(score: int) -> str:
     if score >= suspicious: return VerdictCode.SUSPICIOUS
     if score >= low:        return VerdictCode.LOW_RISK
     return VerdictCode.VERY_LOW_RISK
-
-def _resolve_charity_context(is_verified: bool, score: int) -> str:
-    if is_verified:  return CharityContextCode.VERIFIED
-    if score >= 50:  return CharityContextCode.ALTERNATIVE
-    if score >= 20:  return CharityContextCode.SUGGESTION
-    return CharityContextCode.NONE
 
 def _resolve_user_id() -> str:
     token = _get_token_from_request()
@@ -186,9 +204,13 @@ def scan_url():
     # ── PHASE A: Concurrent checks ────────────────────────────────────────────
     with ThreadPoolExecutor(max_workers=6) as executor:
 
-        f_scrape     = executor.submit(lambda: safe_run(
-            scrape_webpage, url,
-            default={"text": "", "contact_text": "", "title": "", "links": [], "error": "Scrape failed"},
+        # Pass clean_domain to scraper so title impersonation check has the domain
+        f_scrape = executor.submit(lambda: safe_run(
+            scrape_webpage, url, clean_domain,
+            default={
+                "text": "", "contact_text": "", "title": "", "links": [],
+                "error": "Scrape failed", "title_impersonation": {},
+            },
             label="web_scanner",
         ))
         f_domain     = executor.submit(lambda: safe_run(
@@ -228,6 +250,10 @@ def scan_url():
     contact_text = scrape_result.get("contact_text", "")
     scraper_failed = not scrape_ok
 
+    # Extract title impersonation result from scraper
+    # This is zero-cost — it runs inside _scrape_basic() on the already-scraped HTML
+    title_impersonation = scrape_result.get("title_impersonation") or {}
+
     if not scrape_ok:
         module_statuses["scraper"] = _module_failed(
             ErrorCode.SCRAPE_FAILED,
@@ -237,6 +263,12 @@ def scan_url():
         module_statuses["scraper"] = _module_ok({
             "page_length": len(page_text), "contact_length": len(contact_text),
         })
+
+    # Record title impersonation as its own module status if it fired
+    if title_impersonation.get("risk_contribution", 0) > 0:
+        module_statuses["title"] = _module_ok(title_impersonation)
+    else:
+        module_statuses["title"] = _module_ok({"risk_contribution": 0})
 
     module_statuses["domain"]     = _classify_module_result("domain",     domain_result)
     module_statuses["ssl"]        = _classify_module_result("ssl",        ssl_result)
@@ -251,6 +283,8 @@ def scan_url():
         }
     else:
         module_statuses["blacklist"] = _classify_module_result("blacklist", blacklist_result)
+
+    is_confirmed_phishing = bool((blacklist_result or {}).get("is_blacklisted", False))
 
     is_firestore_confirmed = (
         bool(org_info_result.get("matched_charity"))
@@ -291,6 +325,8 @@ def scan_url():
     # ── Risk score ────────────────────────────────────────────────────────────
     scan_status, scan_complete, warning_codes = _derive_scan_status(module_statuses)
 
+    # Note: module_statuses is no longer passed to calculate_risk_score
+    # (that was a dead parameter). calculate_confidence() receives it directly below.
     risk = calculate_risk_score(
         ssl=ssl_result,
         domain=domain_result,
@@ -301,9 +337,9 @@ def scan_url():
         org_info=org_info_result,
         similarity=similarity_result,
         crisis=crisis_result,
+        title=title_impersonation,
         scan_complete=scan_complete,
         scraper_failed=scraper_failed,
-        module_statuses=module_statuses,
     )
 
     verdict_code = _resolve_verdict_code(risk["score"])
@@ -319,15 +355,24 @@ def scan_url():
         default=None, label="check_if_verified_charity",
     )
     matched_crisis_id  = crisis_result.get("matched_crisis_id")
-    relevant_charities = _get_relevant_charities(matched_crisis_id, risk["score"])
-    charity_context    = _resolve_charity_context(bool(is_verified_charity), risk["score"])
+
+    charity_context = _resolve_charity_context(
+        is_verified=bool(is_verified_charity),
+        score=risk["score"],
+        is_confirmed_phishing=is_confirmed_phishing,
+    )
+
+    relevant_charities = _get_relevant_charities(
+        matched_crisis_id=matched_crisis_id,
+        score=risk["score"],
+        is_confirmed_phishing=is_confirmed_phishing,
+    )
 
     summary_code, summary_params = _resolve_summary(
         risk["score"], verdict_code, risk["flags"],
         bool(is_verified_charity), scan_complete,
     )
 
-    # Confidence now calculated in risk_scoring with full context
     confidence = calculate_confidence(
         module_statuses=module_statuses,
         score=risk["score"],
@@ -386,6 +431,7 @@ def scan_url():
             "url":        validation,
             "similarity": similarity_result,
             "crisis":     crisis_result,
+            "title":      title_impersonation,
         },
         "page_title":  scrape_result.get("title", ""),
         "scrape_error": scrape_result.get("error"),

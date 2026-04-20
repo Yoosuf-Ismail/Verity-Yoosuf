@@ -19,12 +19,6 @@ SUSPICIOUS_TLDS = [
     '.party', '.date', '.trade', '.accountant',
 ]
 
-# NOTE: 'donate', 'charity', 'relief', and 'fund' have been intentionally
-# removed from this list.  These words appear in the URLs of countless
-# legitimate charity websites (e.g. savethechildren.org/donate) and were
-# causing significant false-positive risk scores.  Genuinely suspicious URL
-# signals are captured by TLD checks, IP address usage, shortener detection,
-# and subdomain/hyphen counts instead.
 SUSPICIOUS_KEYWORDS = [
     'urgent', 'emergency', 'donate-now', 'relief-fund', 'crisis-fund',
     'help-now', 'notice', 'verify', 'secure', 'update', 'confirm',
@@ -33,7 +27,44 @@ SUSPICIOUS_KEYWORDS = [
     'paypal', 'bank', 'transfer',
 ]
 
-# Only letters, digits, hyphens, dots — rejects $, spaces, ! etc.
+# Hosted platform base domains — subdomains of these with unusual patterns
+# are commonly used by scammers (e.g. en-us-live.wixstudio.com,
+# ledger-start-io-com.pages.dev, support-metamask.netlify.app)
+HOSTED_PLATFORM_DOMAINS = [
+    'wixsite.com', 'wixstudio.com', 'wix.com',
+    'pages.dev', 'netlify.app', 'vercel.app',
+    'github.io', 'weebly.com', 'godaddysites.com',
+    'webflow.io', 'carrd.co', 'strikingly.com',
+    'blogspot.com', 'wordpress.com',
+]
+
+# Locale-mimicking prefix pattern: e.g. "en-us-live", "fr-fr-support"
+# Used to make a scam URL look like an official multi-language subdomain.
+_LOCALE_MIMIC_RE = re.compile(
+    r'^[a-z]{2}[-_][a-z]{2}[-_]',  # starts with xx-xx- (language-region-)
+    re.IGNORECASE,
+)
+
+# Brand-impersonation keywords in subdomains of hosted platforms — two tiers.
+#
+# HIGH-RISK (+12): Specific brand names or actions that essentially only appear
+# in phishing contexts on free hosting platforms. "ledger.pages.dev" has no
+# legitimate reason to exist. These get the full +12 penalty.
+#
+# MEDIUM-RISK (+6): Generic words that are suspicious in combination with a
+# hosted platform but have legitimate uses (a small charity might host a
+# "help" page on wix, an org might have a "support" subdomain). Half penalty.
+# The +6 + locale-mimic check can still reach +14, which is meaningful.
+_PLATFORM_SUBDOMAIN_HIGH_RISK_KEYWORDS = [
+    'ledger', 'metamask', 'coinbase', 'binance', 'trezor',
+    'wallet', 'login', 'signin', 'verify', 'secure',
+]
+
+_PLATFORM_SUBDOMAIN_MEDIUM_RISK_KEYWORDS = [
+    'support', 'account', 'start', 'connect', 'help', 'official',
+    'update', 'activate', 'confirm', 'recover',
+]
+
 _VALID_HOSTNAME_RE = re.compile(r'^[a-zA-Z0-9.\-]+$')
 _VALID_DOMAIN_RE   = re.compile(r'^[a-zA-Z0-9\-]+(\.[a-zA-Z0-9\-]+)+$')
 
@@ -54,6 +85,86 @@ def _get_url_cap() -> int:
         return 25
 
 
+def _check_hosted_platform_subdomain(hostname: str) -> tuple[int, list[str]]:
+    """
+    Detects suspicious subdomain patterns on known hosting platforms.
+
+    Scammers frequently use free hosting platforms to create phishing pages
+    because: (a) the domain is free, (b) the HTTPS cert is automatic,
+    (c) the platform name adds an air of legitimacy, and (d) RDAP returns
+    the platform's registration, not the scammer's identity.
+
+    Common patterns detected:
+    1. Locale-mimicking prefix (en-us-live.wixstudio.com) — +8
+       Looks like an official international subdomain.
+    2. Brand keyword in subdomain (ledger-start.pages.dev) — +12
+       Implies official brand presence on a free hosting domain.
+    3. Both together — +15 (capped, not additive)
+    """
+    hostname_lower = hostname.lower()
+    risk = 0
+    flags = []
+
+    matched_platform = None
+    subdomain_part   = None
+
+    for platform in HOSTED_PLATFORM_DOMAINS:
+        if hostname_lower.endswith("." + platform):
+            # Extract the subdomain (everything before ".platform")
+            subdomain_part = hostname_lower[: -(len(platform) + 1)]
+            matched_platform = platform
+            break
+
+    if not matched_platform or not subdomain_part:
+        return 0, []
+
+    has_locale_mimic     = bool(_LOCALE_MIMIC_RE.match(subdomain_part))
+    has_high_risk_kw     = any(kw in subdomain_part for kw in _PLATFORM_SUBDOMAIN_HIGH_RISK_KEYWORDS)
+    has_medium_risk_kw   = (
+        not has_high_risk_kw
+        and any(kw in subdomain_part for kw in _PLATFORM_SUBDOMAIN_MEDIUM_RISK_KEYWORDS)
+    )
+    has_brand_keyword    = has_high_risk_kw or has_medium_risk_kw
+
+    if has_locale_mimic and has_high_risk_kw:
+        risk = 15
+        matched_kw = next(kw for kw in _PLATFORM_SUBDOMAIN_HIGH_RISK_KEYWORDS if kw in subdomain_part)
+        flags.append(
+            f"Suspicious hosted subdomain: '{subdomain_part}.{matched_platform}' "
+            f"mimics an official locale-specific URL and contains brand keyword '{matched_kw}' — "
+            f"official brands do not use free hosting platforms"
+        )
+    elif has_locale_mimic and has_medium_risk_kw:
+        risk = 10
+        matched_kw = next(kw for kw in _PLATFORM_SUBDOMAIN_MEDIUM_RISK_KEYWORDS if kw in subdomain_part)
+        flags.append(
+            f"Suspicious hosted subdomain: '{subdomain_part}.{matched_platform}' "
+            f"mimics a locale-specific URL with keyword '{matched_kw}' on a free hosting platform"
+        )
+    elif has_high_risk_kw:
+        risk = 12
+        matched_kw = next(kw for kw in _PLATFORM_SUBDOMAIN_HIGH_RISK_KEYWORDS if kw in subdomain_part)
+        flags.append(
+            f"Brand keyword '{matched_kw}' in subdomain of free hosting platform "
+            f"'{matched_platform}' — official brands do not host on free subdomain services"
+        )
+    elif has_medium_risk_kw:
+        risk = 6
+        matched_kw = next(kw for kw in _PLATFORM_SUBDOMAIN_MEDIUM_RISK_KEYWORDS if kw in subdomain_part)
+        flags.append(
+            f"Keyword '{matched_kw}' in subdomain of free hosting platform "
+            f"'{matched_platform}' — verify this is an official site"
+        )
+    elif has_locale_mimic:
+        risk = 8
+        flags.append(
+            f"Subdomain '{subdomain_part}' mimics an official locale/language URL pattern "
+            f"on free hosting platform '{matched_platform}' — verify this is an official site"
+        )
+
+    return risk, flags
+
+
 def validate_url(url: str) -> dict:
     if not url or not isinstance(url, str):
         return {'valid': False, 'domain': None, 'url': None,
@@ -67,12 +178,10 @@ def validate_url(url: str) -> dict:
         parsed   = urlparse(url)
         hostname = parsed.hostname or ""
 
-        # Reject hostnames with special characters like $, spaces, !
         if not hostname or not _VALID_HOSTNAME_RE.match(hostname):
             return {'valid': False, 'domain': None, 'url': None,
                     'error': f'{hostname or url!r} is not a valid web address. Please enter a URL like https://example.com'}
 
-        # Reject bare words with no dot (e.g. "notaurl")
         if '.' not in hostname:
             return {'valid': False, 'domain': None, 'url': None,
                     'error': f'{hostname!r} does not look like a valid domain. A URL needs at least one dot, e.g. example.com'}
@@ -155,6 +264,12 @@ def validate_url(url: str) -> dict:
         if parsed.port and parsed.port not in (80, 443):
             risk += SCORE_PORT
             flags.append(f'URL uses non-standard port: {parsed.port}')
+
+        # ── Hosted platform subdomain analysis ────────────────────────────────
+        platform_risk, platform_flags = _check_hosted_platform_subdomain(hostname)
+        if platform_risk > 0:
+            risk += platform_risk
+            flags.extend(platform_flags)
 
         return {
             'valid':               True,

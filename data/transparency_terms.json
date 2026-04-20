@@ -1,0 +1,24 @@
+{
+  "document_id": "transparency_terms",
+  "description": "Weak legitimacy signals found in page content. These are informational only — they appear in scan result flags but do NOT contribute to the risk score because scammers can copy them. Admin can add crisis-specific terms here.",
+  "items": [
+    "annual report",
+    "financial statements",
+    "audited accounts",
+    "independent auditor",
+    "safeguarding policy",
+    "complaints procedure",
+    "gift aid",
+    "fundraising regulator",
+    "board of directors",
+    "trustees",
+    "tax exempt",
+    "charity registration",
+    "registered charity",
+    "impact report",
+    "accountability report",
+    "governance framework",
+    "whistleblowing policy",
+    "conflict of interest policy"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "document_id": "title_brand_checks",
+  "description": "Brands commonly impersonated in page titles on scam sites. If a page title contains 'keyword' but the domain does not contain 'canonical_domain', it is flagged as impersonation. Add new brands as they become targets.",
+  "items": [
+    {"keyword": "ledger",                "canonical_domain": "ledger.com"},
+    {"keyword": "metamask",              "canonical_domain": "metamask.io"},
+    {"keyword": "coinbase",              "canonical_domain": "coinbase.com"},
+    {"keyword": "binance",               "canonical_domain": "binance.com"},
+    {"keyword": "trezor",                "canonical_domain": "trezor.io"},
+    {"keyword": "kraken",                "canonical_domain": "kraken.com"},
+    {"keyword": "exodus",                "canonical_domain": "exodus.com"},
+    {"keyword": "paypal",                "canonical_domain": "paypal.com"},
+    {"keyword": "stripe",                "canonical_domain": "stripe.com"},
+    {"keyword": "amazon",                "canonical_domain": "amazon."},
+    {"keyword": "apple",                 "canonical_domain": "apple.com"},
+    {"keyword": "microsoft",             "canonical_domain": "microsoft.com"},
+    {"keyword": "google",                "canonical_domain": "google.com"},
+    {"keyword": "unicef",                "canonical_domain": "unicef."},
+    {"keyword": "red cross",             "canonical_domain": "redcross"},
+    {"keyword": "red crescent",          "canonical_domain": "redcrescent"},
+    {"keyword": "oxfam",                 "canonical_domain": "oxfam."},
+    {"keyword": "save the children",     "canonical_domain": "savethechildren"},
+    {"keyword": "doctors without borders","canonical_domain": "msf.org"},
+    {"keyword": "world food programme",  "canonical_domain": "wfp.org"},
+    {"keyword": "unhcr",                 "canonical_domain": "unhcr.org"},
+    {"keyword": "mercy corps",           "canonical_domain": "mercycorps.org"}
+  ]
+}

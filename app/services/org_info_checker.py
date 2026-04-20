@@ -13,6 +13,21 @@ CHARITY_NUMBER_PATTERNS = [
     r'\bcompany\s+no\.?\s*:?\s*\d{6,8}\b',
 ]
 
+# Patterns that specifically match UK-format charity numbers (6-8 consecutive
+# digits, no hyphens). Used to gate UK Charity Commission API calls so US EINs
+# and other national formats are never sent to the wrong registry.
+_UK_CHARITY_NUMBER_RE = re.compile(
+    r'(?:charity\s*(?:no\.?|number|reg\.?|registration)?\s*:?\s*|'
+    r'registered\s+charity\s*|'
+    r'registration\s+number\s*:?\s*|'
+    r'company\s+no\.?\s*:?\s*)'
+    r'(\d{6,8})\b',
+    re.IGNORECASE,
+)
+
+# EIN pattern: exactly XX-XXXXXXX format
+_EIN_RE = re.compile(r'\bein\s*:?\s*\d{2}-\d{7}\b', re.IGNORECASE)
+
 EMAIL_PATTERN = r'\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b'
 
 PHONE_PATTERNS = [
@@ -43,32 +58,6 @@ SOCIAL_PATTERNS = [
     (r'youtube\.com/', 'youtube'),
 ]
 
-# ---------------------------------------------------------------------------
-# Transparency terms — two tiers
-# ---------------------------------------------------------------------------
-#
-# WHY TWO TIERS?
-# A scammer can paste "annual report" or "financial statements" anywhere on
-# their page. These are WEAK signals — they add NOTHING to legitimacy_score
-# on their own. The old code gave them +1 per category, which meant a scam
-# site saying "download our annual report" scored the same as a site with a
-# real EIN number.
-#
-# STRONG terms require a specific format that is hard to fake without being
-# caught: an actual EIN number (e.g. "EIN: 13-5660870"), a charity commission
-# number (e.g. "Registered Charity 220949"), or a referenced registration body.
-# These appear in CHARITY_NUMBER_PATTERNS and score separately (+4).
-#
-# WEAK terms (the list below) are noted in flags for user information but
-# contribute ZERO to legitimacy_score. They only appear as informational flags.
-# They are NOT used in the Firestore confirmation threshold calculation.
-#
-# SHOULD THIS LIST LIVE IN FIRESTORE?
-# Eventually yes — moving it to Firestore would let you update it without
-# a code deploy and A/B test different term sets. For now it's fine in code.
-# When you're ready, create a `config/transparency_terms` document in Firestore
-# and load it with a cached fetch the same way the charity list is cached.
-
 TRANSPARENCY_TERMS_WEAK = [
     'annual report', 'financial statements', 'audited accounts',
     'independent auditor', 'safeguarding policy', 'complaints procedure',
@@ -76,18 +65,9 @@ TRANSPARENCY_TERMS_WEAK = [
     'tax exempt', 'charity registration', 'registered charity',
 ]
 
-# These are only meaningful when paired with an actual number (caught by
-# CHARITY_NUMBER_PATTERNS). Standalone text claiming a registration doesn't count.
-TRANSPARENCY_TERMS_STRONG_STANDALONE = [
-    'fundraising regulator registered',
-    'acnc registered',
-    'charity commission registered',
-]
-
 UK_CHARITY_API     = "https://api.charitycommission.gov.uk/register/api/charitydetails/{}"
 UK_CHARITY_TIMEOUT = 4
 
-# ── Firestore charity cache ───────────────────────────────────────────────────
 _charity_cache: list[dict] | None = None
 
 
@@ -135,12 +115,49 @@ def _has_domain_matching_social(text: str, scanned_domain: str) -> bool:
     return False
 
 
+def _is_uk_charity_number(raw_number: str) -> bool:
+    """
+    Returns True only if the raw_number string looks like a UK charity number.
+
+    BUG FIX: Previously, any charity number found on the page — including US
+    EINs (format: XX-XXXXXXX like "93-1057665") — was sent to the UK Charity
+    Commission API. The regex r'\d{6,8}' extracted "1057665" from "EIN:
+    93-1057665" and sent it to the UK API, which returned 404, triggering a
+    +12 false positive penalty for every US charity with an EIN.
+
+    UK charity numbers are 6-8 consecutive digits with NO hyphens.
+    EINs always contain a hyphen (XX-XXXXXXX).
+    IRS/EIN patterns should never be sent to the UK API.
+
+    We check:
+    1. The raw string does NOT look like an EIN (XX-XXXXXXX format)
+    2. The number was found in a UK-style context (charity/registration number
+       followed by digits without hyphens)
+    """
+    # If it contains a hyphenated number pattern, it's likely a national
+    # registration format (EIN, etc.) — not a UK charity number
+    if re.search(r'\d{2}-\d{7}', raw_number):
+        return False
+    if re.search(r'\d+-\d+', raw_number):
+        return False
+
+    # Check it matches UK charity number context
+    return bool(_UK_CHARITY_NUMBER_RE.search(raw_number))
+
+
 def _verify_uk_charity_number(raw_number: str) -> dict:
-    number_match = re.search(r'\d{6,8}', raw_number)
+    """
+    Verifies a number against the UK Charity Commission API.
+
+    Only called when _is_uk_charity_number() confirms the format is appropriate.
+    This prevents US EINs and other national formats from being incorrectly
+    checked against the UK register.
+    """
+    number_match = re.search(r'\b(\d{6,8})\b(?!-)', raw_number)
     if not number_match:
         return {"legitimacy_bonus": 0, "risk_contribution": 0, "flag": None}
 
-    number = number_match.group()
+    number = number_match.group(1)
     try:
         response = requests.get(
             UK_CHARITY_API.format(number),
@@ -181,7 +198,6 @@ def _get_org_info_weights() -> dict:
 
 
 def _email_domain_matches(email_domain: str, charity_domain: str) -> bool:
-    """Subdomain-aware email domain matching."""
     if not email_domain or not charity_domain:
         return False
     email_domain   = email_domain.lower().strip()
@@ -216,7 +232,6 @@ def _cross_check_with_firestore(scanned_domain: str, emails_found: list[str]) ->
         if cd:
             by_domain[cd] = c
 
-    # Check if scanned domain IS a known charity (exact or subdomain of known)
     record = by_domain.get(clean_scan)
     if not record:
         for charity_domain, charity_record in by_domain.items():
@@ -240,7 +255,6 @@ def _cross_check_with_firestore(scanned_domain: str, emails_found: list[str]) ->
                 "impersonation_detail": None, "matched_charity": record.get("name"),
             }
 
-    # Impersonation: a charity's email domain appears on a different site
     for email in emails_found:
         if "@" not in email:
             continue
@@ -271,40 +285,21 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
     """
     Analyses page text for organisational legitimacy signals.
 
-    SCORING PHILOSOPHY (revised):
-    ─────────────────────────────
-    Text signals can be trivially faked by any scammer. "Annual report",
-    "financial statements", "trustees" — these words cost nothing to copy.
-    Therefore:
+    BUG FIX: EIN numbers (US format: XX-XXXXXXX) were previously extracted by
+    the generic \d{6,8} regex and sent to the UK Charity Commission API, which
+    returned 404 → +12 false positive penalty for every US charity with an EIN.
 
-    1. Weak transparency terms (TRANSPARENCY_TERMS_WEAK) are flagged for
-       user information but contribute ZERO to legitimacy_score. A scammer
-       writing "annual report" gains nothing from it.
-
-    2. Only VERIFIABLE signals raise legitimacy_score:
-       - Charity registration NUMBER (+4)         ← format is specific
-       - Phone number (+3)                        ← provides contact accountability
-       - Email address (+2)                       ← provides contact accountability
-       - Structured physical address (+2)         ← raised from +1, hard to fake convincingly
-       - Domain-matching social media (+1)        ← requires consistent identity
-
-    3. Firestore confirmation is the ONLY path to a negative (beneficial) score.
-
-    4. No info found penalty raised from +5 → +8: if we scrape a site and
-       find zero contact information, that's more suspicious than before.
-       Real charities always have at least an email or phone number visible.
-
-    ABOUT THE TRANSPARENCY TERMS LIST:
-    Should it live in Firestore? Eventually yes — see comment above the list
-    definition. For now it lives here. It is noted in flags only (informational),
-    never used for scoring.
+    Fix: _is_uk_charity_number() gates all UK API calls. Any number containing
+    a hyphen (EIN, company registration numbers in XX-XXXXXXX format) is
+    excluded from the UK API check. Only 6-8 consecutive-digit numbers in
+    UK charity number contexts are verified.
     """
     if not text:
         logger.debug("org_info_checker received empty text")
         return _empty_result()
 
     w = _get_org_info_weights()
-    NO_INFO_PENALTY       = w.get("no_info_penalty",             8)   # raised from 5
+    NO_INFO_PENALTY       = w.get("no_info_penalty",             8)
     IMPERSONATION_PENALTY = w.get("impersonation_penalty",      15)
     FIRESTORE_BONUS_HIGH  = w.get("firestore_bonus_high",       -8)
     FIRESTORE_BONUS_MED   = w.get("firestore_bonus_med",        -3)
@@ -316,7 +311,7 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
     registry_risk:          int = 0
     registry_bonus:         int = 0
 
-    # 1. Charity registration numbers (+4) — verifiable, specific format
+    # 1. Charity numbers (+4)
     charity_numbers: list[str] = []
     for pattern in CHARITY_NUMBER_PATTERNS:
         charity_numbers.extend(re.findall(pattern, text, re.IGNORECASE))
@@ -328,11 +323,21 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
             f"{'A charity' if count == 1 else str(count) + ' charity'} "
             f"registration {'number' if count == 1 else 'numbers'} found on this page"
         )
-        uk = _verify_uk_charity_number(charity_numbers[0])
-        if uk["flag"]:
-            flags.append(uk["flag"])
-        registry_bonus = uk.get("legitimacy_bonus", 0)
-        registry_risk  = uk.get("risk_contribution", 0)
+
+        # BUG FIX: Only call UK charity API for UK-format numbers.
+        # EINs and other national formats are skipped.
+        first_number = charity_numbers[0]
+        if _is_uk_charity_number(first_number):
+            uk = _verify_uk_charity_number(first_number)
+            if uk["flag"]:
+                flags.append(uk["flag"])
+            registry_bonus = uk.get("legitimacy_bonus", 0)
+            registry_risk  = uk.get("risk_contribution", 0)
+        else:
+            logger.debug(
+                "org_info: charity number '%s' is not UK format — skipping UK API check",
+                first_number,
+            )
 
     # 2. Phone numbers (+3)
     phones: list[str] = []
@@ -358,30 +363,25 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
             f"{'An email address' if count == 1 else str(count) + ' email addresses'} found on this page"
         )
 
-    # 4. Structured physical address (+2, raised from +1)
-    # A real address is harder to fake convincingly because it implies
-    # a physical location that can be verified.
+    # 4. Structured address (+2)
     has_address = _has_structured_address(text)
     if has_address:
         text_legitimacy_score += 2
         flags.append("A physical address is listed on this page")
 
-    # 5. Domain-matched social media (+1)
+    # 5. Domain-matched social (+1)
     has_domain_social = _has_domain_matching_social(text, scanned_domain)
     if has_domain_social:
         text_legitimacy_score += 1
         flags.append("Social media presence linked to this organisation's name")
 
-    # 6. Weak transparency terms — informational ONLY, zero score impact
-    # These words can be pasted by any scammer. We note them for user context
-    # but they do not contribute to legitimacy_score.
+    # 6. Weak transparency terms — informational only, zero score impact
     weak_found = [t for t in TRANSPARENCY_TERMS_WEAK if t in text_lower]
     if weak_found:
         flags.append(
             f"Transparency language present on page ({', '.join(weak_found[:3])}) — "
             f"note: these terms can appear on any website and are not independently verified"
         )
-        # NO score increment — deliberately excluded
 
     # 7. Firestore cross-check
     fs = _cross_check_with_firestore(scanned_domain, contact_emails)
@@ -407,7 +407,7 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
         risk_contribution = IMPERSONATION_PENALTY
 
     elif text_legitimacy_score == 0:
-        risk_contribution = NO_INFO_PENALTY   # +8 (raised from +5)
+        risk_contribution = NO_INFO_PENALTY
         flags.append(
             "No contact details, registration number, or verifiable organisational "
             "information could be found on this page — legitimate charities always "
@@ -415,20 +415,18 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
         )
 
     elif firestore_bonus > 0:
-        # Only path to a negative contribution
         if text_legitimacy_score >= (FIRESTORE_SCORE_HIGH + firestore_bonus):
-            risk_contribution = FIRESTORE_BONUS_HIGH   # -8
+            risk_contribution = FIRESTORE_BONUS_HIGH
         else:
-            risk_contribution = FIRESTORE_BONUS_MED    # -3
-
+            risk_contribution = FIRESTORE_BONUS_MED
         if registry_bonus > 0:
             risk_contribution -= 3
 
     else:
         # Text signals present but no Firestore confirmation → 0
-        # A scam site with copied contact info gets 0, not a reduction
         risk_contribution = 0
 
+    # UK registry failure penalty only applies to actual UK numbers
     if registry_risk > 0:
         risk_contribution = max(risk_contribution, 0) + registry_risk
 
@@ -436,9 +434,10 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
 
     logger.debug(
         "org_info: text_legitimacy=%d risk=%d firestore_confirmed=%s "
-        "impersonation=%s matched=%s weak_terms=%d",
+        "impersonation=%s matched=%s weak_terms=%d registry_risk=%d",
         text_legitimacy_score, risk_contribution,
-        bool(firestore_bonus), impersonation_flag, matched_charity, len(weak_found),
+        bool(firestore_bonus), impersonation_flag, matched_charity,
+        len(weak_found), registry_risk,
     )
 
     return {

@@ -1,0 +1,24 @@
+{
+  "document_id": "urgency_phrases",
+  "description": "Phrase lists used to detect scam language in page content. Organised by category. Add new phrases as scammer tactics evolve — this is the config that requires the most frequent updates.",
+  "urgency": [
+    "act now", "urgent", "emergency appeal", "limited time",
+    "time is running out", "last chance", "today only", "24 hours",
+    "deadline", "don't wait", "before it's too late"
+  ],
+  "payment_pressure": [
+    "send money", "wire transfer", "western union", "moneygram",
+    "bitcoin donation", "crypto donation", "cryptocurrency", "gift card",
+    "pay now", "direct transfer", "cash only", "zelle", "venmo"
+  ],
+  "emotional": [
+    "children are dying", "people are starving", "only you can save",
+    "lives depend on you", "you are their only hope", "don't let them die",
+    "innocent victims", "babies are dying", "act before it's too late"
+  ],
+  "false_legitimacy": [
+    "100% goes to", "zero admin fees", "government approved",
+    "no questions asked", "guaranteed results", "certified charity",
+    "officially registered", "un approved", "verified by"
+  ]
+}
