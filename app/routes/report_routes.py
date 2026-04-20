@@ -44,6 +44,9 @@ def _resolve_submitter_id() -> str:
     """
     Resolves the submitter identity from the JWT token.
     Falls back to 'guest' for unauthenticated requests.
+
+    SECURITY: Never reads user_id from the request body — callers could
+    claim any identity and bypass per-user duplicate detection.
     """
     try:
         token = _get_token_from_request()
@@ -73,6 +76,19 @@ def _normalise_url(raw_url: str) -> str | None:
     return url
 
 
+def _sanitise_reasons(raw_reasons: list) -> list[str]:
+    """
+    Maps each submitted reason to a valid reason.
+    Invalid reasons are silently replaced with "Other" rather than rejected —
+    this is more robust for API clients and frontends that may evolve.
+    """
+    return [
+        r if r in VALID_REASONS else "Other"
+        for r in raw_reasons
+        if isinstance(r, str) and r.strip()
+    ]
+
+
 @report_bp.route("/reports", methods=["POST"])
 def submit_report():
     data = request.get_json() or {}
@@ -90,11 +106,17 @@ def submit_report():
     if not isinstance(reasons, list):
         return jsonify({"error": "reasons must be a list"}), 400
 
+    # Sanitise reasons — invalid entries become "Other" instead of being rejected
+    cleaned_reasons = _sanitise_reasons(reasons)
+    if not cleaned_reasons:
+        return jsonify({"error": "at least one valid reason is required"}), 400
+
     # Normalise and validate URL before storing or checking duplicates
     url = _normalise_url(str(data["url"]))
     if not url:
         return jsonify({"error": "Please provide a valid URL"}), 400
 
+    # SECURITY FIX: user identity comes from JWT, never from request body
     submitted_by = _resolve_submitter_id()
 
     # Prevent duplicate reports from same submitter for same URL
@@ -116,27 +138,27 @@ def submit_report():
                 if scan_doc.exists:
                     s = _snap_dict(scan_doc)
                     scan_evidence = {
-                        "scan_id": scan_id,
-                        "scan_score": s.get("score"),
-                        "scan_verdict": s.get("verdict"),
-                        "scan_flags": s.get("flags", []),
+                        "scan_id":        scan_id,
+                        "scan_score":     s.get("score"),
+                        "scan_verdict":   s.get("verdict"),
+                        "scan_flags":     s.get("flags", []),
                         "scan_timestamp": s.get("timestamp"),
-                        "breakdown": s.get("breakdown", {}),
+                        "breakdown":      s.get("breakdown", {}),
                     }
         except Exception as exc:
             logger.warning("Could not attach scan evidence: %s", exc)
 
     report = {
-        "url": url,
-        "reasons": reasons,
-        "description": data.get("description", ""),
-        "crisis": data.get("crisis", "Unknown"),
-        "country_id": data.get("country_id", ""),
+        "url":          url,
+        "reasons":      cleaned_reasons,
+        "description":  data.get("description", ""),
+        "crisis":       data.get("crisis", "Unknown"),
+        "country_id":   data.get("country_id", ""),
         "submitted_by": submitted_by,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "upvotes": 0,
+        "timestamp":    datetime.now(timezone.utc).isoformat(),
+        "upvotes":      0,
         "scan_evidence": scan_evidence,
-        "status": "pending",
+        "status":       "pending",
     }
 
     report_id = save_report(report)
@@ -151,7 +173,7 @@ def submit_report():
     )
 
     return jsonify({
-        "message": "Report submitted successfully",
+        "message":   "Report submitted successfully",
         "report_id": report_id,
     }), 201
 
@@ -183,7 +205,7 @@ def list_my_reports(**kwargs):
         reports.sort(key=lambda r: r.get("timestamp", ""), reverse=True)
 
         return jsonify({
-            "count": len(reports),
+            "count":   len(reports),
             "reports": reports,
         }), 200
 
@@ -203,15 +225,13 @@ def list_reports():
     Returns community reports ordered by upvotes descending.
 
     Query params (optional):
-        crisis (str): Filter by crisis name e.g. ?crisis=Gaza
-        status (str): Filter by status e.g. ?status=pending
-
-    Returns:
-        200 with list of report documents.
+        crisis     (str): Filter by crisis name e.g. ?crisis=Gaza
+        country_id (str): Filter by country e.g. ?country_id=ps
+        status     (str): Filter by status e.g. ?status=pending
     """
-    crisis_filter = request.args.get("crisis")
+    crisis_filter  = request.args.get("crisis")
     country_filter = request.args.get("country_id")
-    status_filter = request.args.get("status")
+    status_filter  = request.args.get("status")
 
     if crisis_filter:
         reports = get_reports_by_crisis(crisis_filter)
@@ -220,6 +240,7 @@ def list_reports():
     else:
         reports = get_all_reports()
 
+    # Allow combined crisis + country filter
     if crisis_filter and country_filter:
         reports = [
             r for r in reports
@@ -230,7 +251,7 @@ def list_reports():
         reports = [r for r in reports if r.get("status") == status_filter]
 
     return jsonify({
-        "count": len(reports),
+        "count":   len(reports),
         "reports": reports,
     }), 200
 
@@ -242,9 +263,6 @@ def upvote_report():
 
     Request body (JSON):
         report_id (str, required): Firestore document ID of the report.
-
-    Returns:
-        200 on success. 400 if missing. 503 if database down.
     """
     data = request.get_json()
     if not data or "report_id" not in data:
@@ -267,10 +285,10 @@ def submit_feedback():
     user_id = _resolve_submitter_id()
 
     feedback = {
-        "user_id": user_id,
-        "message": data["message"],
-        "rating": data.get("rating"),
-        "category": data.get("category", "other"),
+        "user_id":   user_id,
+        "message":   data["message"],
+        "rating":    data.get("rating"),
+        "category":  data.get("category", "other"),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -279,6 +297,6 @@ def submit_feedback():
         return jsonify({"error": "Could not save feedback"}), 500
 
     return jsonify({
-        "message": "Feedback submitted successfully",
+        "message":     "Feedback submitted successfully",
         "feedback_id": feedback_id,
     }), 201

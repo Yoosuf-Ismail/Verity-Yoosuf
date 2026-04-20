@@ -34,22 +34,29 @@ def _load_weights() -> dict:
 def _default_weights() -> dict:
     return {
         "thresholds": {
-            "high_risk":     80,
-            "suspicious":    50,
-            "low_risk":      20,
-            "very_low_risk":  0,
+            "high_risk": 80,
+            "suspicious": 50,
+            "low_risk": 20,
+            "very_low_risk": 0,
         },
         "module_caps": {
-            "ssl": 20, "domain": 40, "crypto": 60,
-            "urgency": 30, "url": 25, "blacklist": 60,
-            "org_info": 20, "similarity": 25, "crisis": 20,
+            "ssl": 20,
+            "domain": 40,
+            "crypto": 60,
+            "urgency": 30,
+            "url": 25,
+            "blacklist": 60,
+            "org_info": 20,
+            "similarity": 25,
+            "crisis": 20,
             "title": 20,
+            "ml": 20,
         },
         "cross_module": {
-            "ssl_dampening_domain_age_days":          365,
-            "established_site_bonus":                  -5,
-            "established_site_domain_age_days":      1095,
-            "very_established_site_bonus":             -8,
+            "ssl_dampening_domain_age_days": 365,
+            "established_site_bonus": -5,
+            "established_site_domain_age_days": 1095,
+            "very_established_site_bonus": -8,
             "very_established_site_domain_age_days": 2555,
         },
     }
@@ -65,10 +72,10 @@ def get_thresholds() -> tuple[int, int, int, int]:
     w = _load_weights()
     t = w.get("thresholds", {})
     return (
-        t.get("high_risk",     80),
-        t.get("suspicious",    50),
-        t.get("low_risk",      20),
-        t.get("very_low_risk",  0),
+        t.get("high_risk", 80),
+        t.get("suspicious", 50),
+        t.get("low_risk", 20),
+        t.get("very_low_risk", 0),
     )
 
 
@@ -88,7 +95,7 @@ def _apply_similarity_second_signal_guard(
 ) -> tuple[int, str | None]:
     if sim_percent < 80:
         return similarity_score, None
-    # Definitive impersonation (brand embedding, homoglyph, subdomain) — never cap
+
     if similarity_score >= 20:
         return similarity_score, None
 
@@ -111,6 +118,12 @@ def _apply_similarity_second_signal_guard(
     return similarity_score, None
 
 
+def _has_donation_signals(payment_signals: dict | None) -> bool:
+    if not isinstance(payment_signals, dict):
+        return False
+    return bool(payment_signals.get("has_donation_signals"))
+
+
 def _apply_compound_risk_penalties(
     module_scores: dict,
     module_results: dict,
@@ -119,14 +132,18 @@ def _apply_compound_risk_penalties(
     penalties: list[str] = []
     extra: int = 0
 
-    rdap_failed    = module_results.get("domain", {}).get("whois_source") == "RDAP_FAILED"
-    no_org_info    = module_results.get("org_info", {}).get("legitimacy_score", 0) == 0
-    crisis_match   = bool(module_results.get("crisis", {}).get("matched_crisis_id"))
-    url_risk       = module_scores.get("url", 0)
-    scrape_failed  = module_results.get("scraper_failed", False)
+    rdap_failed = module_results.get("domain", {}).get("whois_source") == "RDAP_FAILED"
+    no_org_info = module_results.get("org_info", {}).get("legitimacy_score", 0) == 0
+    crisis_match = bool(module_results.get("crisis", {}).get("matched_crisis_id"))
+    url_risk = module_scores.get("url", 0)
+    scrape_failed = module_results.get("scraper_failed", False)
     suspicious_tld = module_results.get("url", {}).get("suspicious_tld", False)
-    domain_age     = module_results.get("domain", {}).get("domain_age_days")
-    new_domain     = domain_age is not None and domain_age < 180
+    domain_age = module_results.get("domain", {}).get("domain_age_days")
+    new_domain = domain_age is not None and domain_age < 180
+    ssl_age = module_results.get("ssl", {}).get("cert_age_days")
+    payment_signals = module_results.get("payment_signals", {})
+    donation_page = _has_donation_signals(payment_signals)
+    is_verified_charity = bool(module_results.get("is_verified_charity", False))
 
     if rdap_failed and no_org_info:
         extra += 12
@@ -156,6 +173,27 @@ def _apply_compound_risk_penalties(
             f"an active crisis — opportunistic registration is a fraud indicator"
         )
 
+    if donation_page and no_org_info and not is_verified_charity:
+        extra += 12
+        penalties.append(
+            "Compounding risk: this page appears to request donations or payments, "
+            "but no verifiable organisational information was found"
+        )
+
+    if donation_page and no_org_info and ssl_age is not None and ssl_age < 30 and not is_verified_charity:
+        extra += 8
+        penalties.append(
+            f"Compounding risk: donation/payment page with weak organisational evidence "
+            f"and a certificate issued only {ssl_age} days ago"
+        )
+
+    if not scan_complete and scrape_failed:
+        extra += 5
+        penalties.append(
+            "Incomplete scan adjustment: content-based checks were unavailable, so the score "
+            "is raised slightly to reflect uncertainty"
+        )
+
     return extra, penalties
 
 
@@ -169,28 +207,19 @@ def _apply_cross_module_adjustments(
 ) -> tuple[int, list[str]]:
     """
     Reduces scores for demonstrably legitimate sites.
-
-    BUG FIX: The Firestore-confirmed additional -3 now only applies when the
-    domain-age-alone bonus has NOT already applied. Previously both bonuses
-    could stack, giving a 10-year-old Firestore-confirmed charity up to -9
-    from cross-module alone. The new logic:
-    - Domain age alone (no Firestore): -5 or -6
-    - Firestore confirmed without age bonus: -3
-    - NOT both simultaneously — the stronger of the two applies.
     """
     w = _load_weights().get("cross_module", {})
-    ssl_dampening_threshold      = w.get("ssl_dampening_domain_age_days",          365)
-    established_age_thresh       = w.get("established_site_domain_age_days",      1825)
-    established_bonus            = w.get("established_site_bonus",                  -5)
-    very_established_age_thresh  = w.get("very_established_site_domain_age_days", 3650)
-    very_established_bonus       = w.get("very_established_site_bonus",             -8)
+    ssl_dampening_threshold = w.get("ssl_dampening_domain_age_days", 365)
+    established_age_thresh = w.get("established_site_domain_age_days", 1095)
+    established_bonus = w.get("established_site_bonus", -5)
+    very_established_age_thresh = w.get("very_established_site_domain_age_days", 2555)
+    very_established_bonus = w.get("very_established_site_bonus", -8)
 
     adjustments: list[str] = []
-    domain_age   = domain.get("domain_age_days")
+    domain_age = domain.get("domain_age_days")
     domain_flags = domain.get("flags", [])
     domain_clean = len(domain_flags) == 0
 
-    # ── SSL cert-age dampening ────────────────────────────────────────────────
     if (
         domain_age is not None
         and domain_age >= ssl_dampening_threshold
@@ -213,31 +242,9 @@ def _apply_cross_module_adjustments(
     is_impersonation = org.get("impersonation_flag", False)
     legitimacy_score = org.get("legitimacy_score", 0)
     w_org = _load_weights().get("org_info", {})
-    high_threshold    = w_org.get("legitimacy_threshold_high", 9)
+    high_threshold = w_org.get("legitimacy_threshold_high", 9)
     age_bonus_applied = False
 
-    # ── Established site protection (domain age alone) ────────────────────────
-    # THRESHOLD RATIONALE:
-    # The 5-year (1825 days) threshold was questioned — does 5 years actually
-    # prove legitimacy? No, it doesn't. A scammer could register a domain years
-    # in advance, or buy an aged domain. The thresholds exist purely to reduce
-    # false positives for real charities that would otherwise score higher than
-    # they deserve. The REAL protection is the combination:
-    #   - domain_age threshold (harder to fake — takes time or money)
-    #   - domain_clean (no domain-level red flags)
-    #   - raw_score >= 10 guard (only fires when counteracting real signals)
-    #
-    # Revised thresholds: 3 years (1095 days) and 7 years (2555 days).
-    # Rationale: Most legitimate charities register their domain at founding
-    # and keep it for years. 3 years is a reasonable minimum for an established
-    # operation. A scammer setting up a 3-year-old domain for a charity scam is
-    # possible but increasingly expensive and unusual. The small bonus (-5 or -8)
-    # doesn't make a suspicious site appear safe — it counteracts marginal
-    # false-positive signals like a new SSL cert or no-info penalty on a site
-    # whose contact info is on a subpage our scraper didn't find.
-    #
-    # These thresholds are in scoring_weights.json so they can be tuned
-    # without a code deploy.
     if not is_impersonation and domain_age is not None and domain_clean:
         if raw_score >= 10:
             if domain_age >= very_established_age_thresh:
@@ -255,8 +262,6 @@ def _apply_cross_module_adjustments(
                     f"domain is {domain_age // 365} years old with clean registration history"
                 )
 
-    # ── Urgency dampening for established clean domains ───────────────────────
-    # Only applies when raw_score >= 10 for the same reason as the age bonus.
     if (
         not is_impersonation
         and domain_age is not None
@@ -271,14 +276,9 @@ def _apply_cross_module_adjustments(
             adjustments.append(
                 f"Urgency penalty reduced by {dampening} pts — "
                 f"humanitarian appeals commonly use urgent language on established sites "
-                f"(domain age: {domain_age // 365} years). Add to verified database to suppress entirely."
+                f"(domain age: {domain_age // 365} years)."
             )
 
-    # ── Firestore-confirmed bonus (only if age bonus did NOT already apply) ───
-    # BUG FIX: Previously both bonuses could stack. Now they are mutually
-    # exclusive — if domain age gave a reduction, the Firestore bonus is skipped
-    # (the age reduction is already the stronger signal). If the domain is newer
-    # (< 5 years) but Firestore-confirmed with strong legitimacy, apply -3.
     if (
         not is_impersonation
         and not age_bonus_applied
@@ -303,21 +303,9 @@ def calculate_confidence(
 ) -> str:
     """
     Confidence reflects certainty in the assessment, NOT safety.
-    High confidence on a HIGH_RISK site means we're highly confident it's risky.
-
-    FIX: Previously a legitimate 26-year-old charity with phones, address, EIN,
-    and all modules completing cleanly still returned "medium" confidence because
-    it wasn't Firestore-confirmed. This was misleading — "medium" implies
-    uncertainty, but all modules ran and found consistent signals.
-
-    New logic:
-    - If scan is complete, all modules ok, and score is VERY_LOW_RISK: HIGH
-    - If scan is complete, all modules ok, and score is LOW_RISK with few flags: MEDIUM
-    - If confirmed phishing or HIGH_RISK with evidence: HIGH
-    - If modules failed/skipped: LOW or MEDIUM
     """
-    scraper_ok   = module_statuses.get("scraper",   {}).get("status") == "ok"
-    domain_ok    = module_statuses.get("domain",    {}).get("status") == "ok"
+    scraper_ok = module_statuses.get("scraper", {}).get("status") == "ok"
+    domain_ok = module_statuses.get("domain", {}).get("status") == "ok"
     blacklist_ok = module_statuses.get("blacklist", {}).get("status") == "ok"
     failed_count = sum(1 for i in module_statuses.values() if i.get("status") == "failed")
     skipped_text = sum(
@@ -325,7 +313,6 @@ def calculate_confidence(
         if module_statuses.get(m, {}).get("status") == "skipped"
     )
 
-    # Low confidence: critical data unavailable
     if not scraper_ok and skipped_text >= 2:
         return "low"
     if failed_count >= 3 or not domain_ok:
@@ -335,26 +322,75 @@ def calculate_confidence(
     if failed_count >= 1:
         return "medium"
 
-    # Confirmed phishing — high confidence it IS dangerous
     blacklist_status = module_statuses.get("blacklist", {})
     if blacklist_status.get("is_blacklisted") or blacklist_status.get("risk_contribution", 0) >= 75:
         return "high"
 
-    # Verified charity with clean score — unambiguous
     if is_verified_charity and score == 0:
         return "high"
 
-    # HIGH_RISK with multiple supporting flags and successful scrape
     if score >= 50 and len(flags) >= 3 and scraper_ok:
         return "high"
 
-    # VERY_LOW_RISK with complete scan and all key modules ok
-    # A full scan that found nothing suspicious IS a meaningful result
     if score < 20 and domain_ok and blacklist_ok and scraper_ok:
         return "high"
 
-    # Everything else: meaningful but not definitive
     return "medium"
+
+
+def _score_ml(ml: dict | None) -> int:
+    """
+    Converts the RoBERTa ML result into a risk score contribution.
+    Supports canonical and legacy labels.
+    """
+    if not ml or not isinstance(ml, dict):
+        return 0
+    if ml.get("status") in ("failed", "skipped"):
+        return 0
+
+    label = str(ml.get("label_normalised") or ml.get("label") or "").strip().lower()
+
+    positive_labels = {
+        "scam",
+        "fraud",
+        "phishing",
+        "fake",
+        "suspicious",
+        "malicious",
+        "label_1",
+    }
+    negative_labels = {
+        "legit",
+        "safe",
+        "benign",
+        "genuine",
+        "real",
+        "normal",
+        "ham",
+        "label_0",
+        "unknown",
+    }
+
+    if label in negative_labels:
+        return 0
+    if label not in positive_labels:
+        return 0
+
+    try:
+        confidence = float(ml.get("confidence", 0.0))
+    except (ValueError, TypeError):
+        confidence = 0.0
+
+    caps = _load_weights().get("module_caps", {})
+    ml_cap = int(caps.get("ml", 20))
+
+    if confidence >= 0.90:
+        return min(ml_cap, 20)
+    if confidence >= 0.75:
+        return min(ml_cap, 12)
+    if confidence >= 0.60:
+        return min(ml_cap, 6)
+    return 0
 
 
 def calculate_risk_score(
@@ -368,24 +404,14 @@ def calculate_risk_score(
     similarity: dict | None = None,
     crisis: dict | None = None,
     title: dict | None = None,
+    ml: dict | None = None,
     scan_complete: bool = True,
     scraper_failed: bool = False,
-    # NOTE: module_statuses parameter removed — it was accepted but never used
-    # in the function body (dead parameter). calculate_confidence() now receives
-    # module_statuses directly from scan_routes. Removing it here makes the
-    # signature honest.
+    payment_signals: dict | None = None,
+    is_verified_charity: bool = False,
 ) -> dict:
     """
     Single source of truth for the overall risk score.
-
-    Changes in this version
-    -----------------------
-    1. Title impersonation module added as a scored input (risk capped at 20).
-    2. Dead `module_statuses` parameter removed from signature.
-    3. Cross-module double-bonus bug fixed: domain-age bonus and Firestore
-       bonus are now mutually exclusive.
-    4. Compound penalty messages no longer reference "charity website" framing
-       for non-charity contexts.
     """
     threshold_high, threshold_suspicious, threshold_low, _ = get_thresholds()
 
@@ -399,48 +425,63 @@ def calculate_risk_score(
         except (ValueError, TypeError):
             return 0
 
-    ssl_score       = _contrib(ssl)
-    domain_score    = _contrib(domain)
-    crypto_score    = _contrib(crypto)
-    urgency_score   = _contrib(urgency)
-    url_score       = _contrib(url)
+    ssl_score = _contrib(ssl)
+    domain_score = _contrib(domain)
+    crypto_score = _contrib(crypto)
+    urgency_score = _contrib(urgency)
+    url_score = _contrib(url)
     blacklist_score = _contrib(blacklist)
-    org_info_score  = _contrib(org_info)
-    crisis_score    = _contrib(crisis)
+    org_info_score = _contrib(org_info)
+    crisis_score = _contrib(crisis)
 
-    # Title impersonation score — capped separately
     title_score = 0
     title_flags: list[str] = []
     if isinstance(title, dict) and title.get("risk_contribution", 0) > 0:
-        title_cap   = _load_weights().get("module_caps", {}).get("title", 20)
+        title_cap = _load_weights().get("module_caps", {}).get("title", 20)
         title_score = min(title_cap, int(title.get("risk_contribution", 0)))
         title_flags = title.get("flags", [])
 
+    ml_score = _score_ml(ml)
+
     raw_similarity_score = _safe_get(similarity, "risk_contribution", 0)
-    sim_percent          = _safe_get(similarity, "similarity_percent", 0.0)
+    sim_percent = _safe_get(similarity, "similarity_percent", 0.0)
     try:
         sim_percent = float(sim_percent)
     except (ValueError, TypeError):
         sim_percent = 0.0
 
     similarity_score, second_signal_note = _apply_similarity_second_signal_guard(
-        int(raw_similarity_score), sim_percent,
-        blacklist, crypto, urgency, domain,
+        int(raw_similarity_score),
+        sim_percent,
+        blacklist,
+        crypto,
+        urgency,
+        domain,
     )
 
     raw_score = (
-        ssl_score + domain_score + crypto_score + urgency_score
-        + url_score + blacklist_score + org_info_score
-        + similarity_score + crisis_score + title_score
+        ssl_score
+        + domain_score
+        + crypto_score
+        + urgency_score
+        + url_score
+        + blacklist_score
+        + org_info_score
+        + similarity_score
+        + crisis_score
+        + title_score
+        + ml_score
     )
 
-    # ── Compound penalties ────────────────────────────────────────────────────
     module_results_for_compound = {
-        "domain":        domain or {},
-        "org_info":      org_info or {},
-        "crisis":        crisis or {},
-        "url":           url or {},
+        "domain": domain or {},
+        "ssl": ssl or {},
+        "org_info": org_info or {},
+        "crisis": crisis or {},
+        "url": url or {},
         "scraper_failed": scraper_failed,
+        "payment_signals": payment_signals or {},
+        "is_verified_charity": is_verified_charity,
     }
     compound_extra, compound_notes = _apply_compound_risk_penalties(
         {"url": url_score, "domain": domain_score, "crisis": crisis_score},
@@ -449,9 +490,13 @@ def calculate_risk_score(
     )
     raw_score += compound_extra
 
-    # ── Cross-module adjustments ──────────────────────────────────────────────
     adjusted_score, cross_module_notes = _apply_cross_module_adjustments(
-        raw_score, ssl, domain, org_info, ssl_score, urgency_score,
+        raw_score,
+        ssl,
+        domain,
+        org_info,
+        ssl_score,
+        urgency_score,
     )
 
     all_notes = compound_notes + cross_module_notes
@@ -460,7 +505,6 @@ def calculate_risk_score(
 
     final_score = min(100, max(0, adjusted_score))
 
-    # Confirmed phishing floor
     is_confirmed_phishing = _safe_get(blacklist, "is_blacklisted", False)
     if is_confirmed_phishing and final_score < threshold_high:
         logger.info("Confirmed phishing override: %d → %d", final_score, threshold_high)
@@ -472,11 +516,23 @@ def calculate_risk_score(
 
     logger.debug(
         "Risk score — ssl:%d domain:%d crypto:%d urgency:%d url:%d "
-        "blacklist:%d org_info:%d similarity:%d(raw:%d) crisis:%d title:%d compound:+%d "
-        "→ raw:%d → final:%d",
-        ssl_score, domain_score, crypto_score, urgency_score, url_score,
-        blacklist_score, org_info_score, similarity_score, int(raw_similarity_score),
-        crisis_score, title_score, compound_extra, raw_score, final_score,
+        "blacklist:%d org_info:%d similarity:%d(raw:%d) crisis:%d "
+        "title:%d ml:%d compound:+%d → raw:%d → final:%d",
+        ssl_score,
+        domain_score,
+        crypto_score,
+        urgency_score,
+        url_score,
+        blacklist_score,
+        org_info_score,
+        similarity_score,
+        int(raw_similarity_score),
+        crisis_score,
+        title_score,
+        ml_score,
+        compound_extra,
+        raw_score,
+        final_score,
     )
 
     if final_score >= threshold_high:
@@ -501,29 +557,30 @@ def calculate_risk_score(
     all_flags.extend(title_flags)
 
     verdict_messages = {
-        "HIGH_RISK":     "This website shows strong evidence of fraud. Do not donate.",
-        "SUSPICIOUS":    "This website has characteristics that warrant caution before donating.",
-        "LOW_RISK":      "Some concerns noted. Verify this organisation independently before donating.",
+        "HIGH_RISK": "This website shows strong evidence of fraud. Do not donate.",
+        "SUSPICIOUS": "This website has characteristics that warrant caution before donating.",
+        "LOW_RISK": "Some concerns noted. Verify this organisation independently before donating.",
         "VERY_LOW_RISK": "No significant concerns detected. Basic verification is still recommended.",
     }
 
     return {
-        "score":              final_score,
-        "verdict":            verdict,
-        "verdict_message":    verdict_messages[verdict],
-        "flags":              all_flags,
+        "score": final_score,
+        "verdict": verdict,
+        "verdict_message": verdict_messages[verdict],
+        "flags": all_flags,
         "cross_module_notes": all_notes,
         "breakdown": {
-            "ssl":        ssl_score,
-            "domain":     domain_score,
-            "crypto":     crypto_score,
-            "urgency":    urgency_score,
-            "url":        url_score,
-            "blacklist":  blacklist_score,
-            "org_info":   org_info_score,
+            "ssl": ssl_score,
+            "domain": domain_score,
+            "crypto": crypto_score,
+            "urgency": urgency_score,
+            "url": url_score,
+            "blacklist": blacklist_score,
+            "org_info": org_info_score,
             "similarity": similarity_score,
-            "crisis":     crisis_score,
-            "title":      title_score,
+            "crisis": crisis_score,
+            "title": title_score,
+            "ml": ml_score,
         },
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }

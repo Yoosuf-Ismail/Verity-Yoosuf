@@ -7,8 +7,6 @@ import time
 from flask import Flask
 from flask_cors import CORS
 
-<<<<<<< HEAD
-
 def _schedule_daily_backup(app: Flask) -> None:
     """
     Starts a named background thread that runs a Firestore backup every 24 hours.
@@ -47,8 +45,6 @@ def _schedule_daily_backup(app: Flask) -> None:
     thread.start()
 
 
-=======
->>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
 def create_app() -> Flask:
     """
     Creates and configures the Flask application.

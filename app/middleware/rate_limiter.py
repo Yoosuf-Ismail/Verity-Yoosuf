@@ -10,8 +10,28 @@ logger = get_logger(__name__)
 
 _request_log: dict[str, deque] = defaultdict(deque)
 
-DEFAULT_LIMIT: int  = 60
+DEFAULT_LIMIT:  int = 60
 DEFAULT_WINDOW: int = 3600
+
+# Prune stale keys from _request_log every N requests to prevent memory leak.
+# A "stale" key is one whose entire deque of timestamps is older than the window.
+# Without pruning, _request_log grows unboundedly — one entry per unique
+# (endpoint, user) pair seen since startup, even for one-time callers.
+_PRUNE_EVERY_N_CALLS: int = 500
+_call_counter:        int = 0
+
+
+def _prune_stale_keys(window: int) -> None:
+    """
+    Removes keys from _request_log whose last request was older than `window`
+    seconds ago. Called periodically to bound memory growth.
+    """
+    cutoff = time.time() - window
+    stale  = [k for k, q in _request_log.items() if not q or q[-1] < cutoff]
+    for k in stale:
+        del _request_log[k]
+    if stale:
+        logger.debug("rate_limiter: pruned %d stale keys", len(stale))
 
 
 def _resolve_rate_limit_identity() -> str:
@@ -42,6 +62,13 @@ def rate_limit(limit: int = DEFAULT_LIMIT, window: int = DEFAULT_WINDOW) -> Call
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         def wrapper(*args, **kwargs):
+            global _call_counter
+            _call_counter += 1
+
+            # Periodic pruning — runs every _PRUNE_EVERY_N_CALLS invocations
+            if _call_counter % _PRUNE_EVERY_N_CALLS == 0:
+                _prune_stale_keys(window)
+
             user_id = _resolve_rate_limit_identity()
             key     = f"{func.__name__}:{user_id}"
 
@@ -49,6 +76,7 @@ def rate_limit(limit: int = DEFAULT_LIMIT, window: int = DEFAULT_WINDOW) -> Call
             window_start = now - window
             queue        = _request_log[key]
 
+            # Evict timestamps outside the current window
             while queue and queue[0] < window_start:
                 queue.popleft()
 

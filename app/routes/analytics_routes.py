@@ -29,8 +29,15 @@ def _normalise_verdict(verdict: str) -> str:
     return v
 
 
-# Verdicts that warrant an operator alert / appear in the flagged feed
+# Verdicts that warrant an operator alert / appear in the flagged feed.
+# NOTE: 'SAFE' normalises to VERY_LOW_RISK — it is intentionally NOT in this
+# set. Any legacy sweep for 'SAFE' documents would always result in 0 matches
+# because _normalise_verdict("SAFE") → "VERY_LOW_RISK" which is not flagged.
 _FLAGGED_VERDICTS = {"HIGH_RISK", "SUSPICIOUS"}
+
+# Legacy verdict strings that map to a flagged verdict (currently only HIGH RISK).
+# SAFE maps to VERY_LOW_RISK (not flagged) so it is excluded from this list.
+_LEGACY_FLAGGED_VERDICTS = ("HIGH RISK",)
 
 
 def _parse_limit(raw_value: str | None, default: int = 10, minimum: int = 1, maximum: int = 50) -> int:
@@ -50,11 +57,11 @@ def platform_stats():
     except Exception as exc:
         logger.error("platform_stats error: %s", exc)
         return jsonify({
-            "error": "Could not retrieve platform statistics",
-            "total_scans": 0,
-            "high_risk": 0,
-            "suspicious": 0,
-            "low_risk": 0,
+            "error":         "Could not retrieve platform statistics",
+            "total_scans":   0,
+            "high_risk":     0,
+            "suspicious":    0,
+            "low_risk":      0,
             "very_low_risk": 0,
         }), 500
 
@@ -112,11 +119,11 @@ def crisis_stats():
         for doc in docs:
             data = doc.to_dict() or {}
             crises.append({
-                "crisis_id":          doc.id,
-                "title":              data.get("title", ""),
+                "crisis_id":           doc.id,
+                "title":               data.get("title", ""),
                 "donation_scam_count": data.get("donation_scam_count", 0),
-                "severity":           data.get("severity", ""),
-                "status":             data.get("status", ""),
+                "severity":            data.get("severity", ""),
+                "status":              data.get("status", ""),
             })
 
         crises.sort(key=lambda x: x["donation_scam_count"], reverse=True)
@@ -207,18 +214,17 @@ def flagged_scans():
     """
     Returns recent scans whose verdict is HIGH_RISK or SUSPICIOUS.
 
-    BUG FIX: Previous implementation streamed ALL scan_results and filtered
-    in Python. For large collections this is O(n) with no early termination —
-    you'd stream 100,000 documents to return 20 flagged ones.
+    Uses server-side Firestore `where` filters for each flagged verdict,
+    then merges and sorts in Python. This is O(flagged_count) instead of
+    O(total_count).
 
-    Fixed: use server-side Firestore `where` filters for each flagged verdict,
-    then merge and sort the results in Python. This is O(flagged_count) instead
-    of O(total_count). We run two separate queries (one per verdict) because
-    Firestore's `in` operator on the same field with `order_by` requires a
-    composite index that may not exist in all deployments.
+    Also sweeps for the legacy "HIGH RISK" (space variant) stored in older
+    documents. The legacy "SAFE" verdict is NOT included because it normalises
+    to VERY_LOW_RISK, which is not a flagged verdict — the previous code's
+    SAFE sweep was a no-op that produced zero matches.
 
     LOW_RISK and VERY_LOW_RISK are intentionally excluded — they do not
-    represent actionable fraud signals for operators.
+    represent actionable fraud signals.
     """
     try:
         db = get_db()
@@ -234,7 +240,7 @@ def flagged_scans():
 
         scans: list[dict] = []
 
-        # Query each flagged verdict separately to avoid composite index requirement
+        # Query each current flagged verdict separately
         for verdict_value in ("HIGH_RISK", "SUSPICIOUS"):
             docs = (
                 db.collection("scan_results")
@@ -244,8 +250,7 @@ def flagged_scans():
                 .stream()
             )
             for doc in docs:
-                data    = doc.to_dict() or {}
-                # Also accept legacy spaced variants stored in old documents
+                data       = doc.to_dict() or {}
                 normalised = _normalise_verdict(data.get("verdict", ""))
                 if normalised not in _FLAGGED_VERDICTS:
                     continue
@@ -259,12 +264,13 @@ def flagged_scans():
                     "matched_crisis": data.get("matched_crisis"),
                 })
 
-        # Also sweep for legacy "HIGH RISK" (space variant) documents.
-        # These are rare but present in older databases.
-        for legacy_verdict in ("HIGH RISK", "SAFE"):
+        # BUG FIX: Only sweep legacy variants that actually map to flagged verdicts.
+        # "SAFE" is intentionally excluded — it normalises to VERY_LOW_RISK (not flagged).
+        # Only "HIGH RISK" (spaced) → HIGH_RISK (flagged) is a valid legacy sweep.
+        for legacy_verdict in _LEGACY_FLAGGED_VERDICTS:
             normalised = _normalise_verdict(legacy_verdict)
             if normalised not in _FLAGGED_VERDICTS:
-                continue
+                continue   # Safety check — skip if legacy maps to non-flagged verdict
             docs = (
                 db.collection("scan_results")
                 .where(filter=FieldFilter("verdict", "==", legacy_verdict))

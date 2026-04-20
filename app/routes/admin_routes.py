@@ -7,7 +7,7 @@ from google.cloud.firestore_v1 import DocumentSnapshot
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.routes.auth_routes import _get_token_from_request, _decode_token
-from app.services.database_service import get_db, update_user
+from app.services.database_service import get_db, get_user_by_id, update_user
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -52,6 +52,14 @@ def promote_user(**kwargs):
     if not user_id:
         return jsonify({"error": "user_id is required"}), 400
 
+    # BUG FIX: verify target user exists before attempting promotion
+    target_user = get_user_by_id(user_id)
+    if not target_user:
+        return jsonify({"error": f"User {user_id} not found"}), 404
+
+    if target_user.get("role") == "admin":
+        return jsonify({"error": "User is already an admin"}), 409
+
     success = update_user(user_id, {"role": "admin"})
     if not success:
         return jsonify({"error": "Could not promote user"}), 500
@@ -80,6 +88,11 @@ def demote_user(**kwargs):
 
     if user_id == kwargs["current_user_id"]:
         return jsonify({"error": "You cannot demote your own account"}), 400
+
+    # Verify target user exists
+    target_user = get_user_by_id(user_id)
+    if not target_user:
+        return jsonify({"error": f"User {user_id} not found"}), 404
 
     success = update_user(user_id, {"role": "user"})
     if not success:
@@ -131,20 +144,20 @@ def create_crisis(**kwargs):
 
     now = datetime.now(timezone.utc).isoformat()
     crisis = {
-        "title": data["title"],
-        "description": data["description"],
-        "crisis_type": data["crisis_type"],
-        "start_date": data["start_date"],
-        "status": data["status"],
-        "severity": data["severity"],
-        "country_id": data["country_id"],
-        "latitude": data.get("latitude"),
-        "longitude": data.get("longitude"),
-        "keywords": data.get("keywords", []),
+        "title":             data["title"],
+        "description":       data["description"],
+        "crisis_type":       data["crisis_type"],
+        "start_date":        data["start_date"],
+        "status":            data["status"],
+        "severity":          data["severity"],
+        "country_id":        data["country_id"],
+        "latitude":          data.get("latitude"),
+        "longitude":         data.get("longitude"),
+        "keywords":          data.get("keywords", []),
         "affected_countries": data.get("affected_countries", []),
         "donation_scam_count": 0,
-        "created_at": now,
-        "updated_at": now,
+        "created_at":        now,
+        "updated_at":        now,
     }
 
     _ts, doc_ref = db.collection("crisis_events").add(crisis)
@@ -203,7 +216,6 @@ def update_crisis(crisis_id: str, **kwargs):
         return jsonify({"error": "No valid fields provided to update"}), 400
 
     # If title is being updated, check the new title is not already taken
-    # by a different crisis (allow updating the same crisis with the same title)
     if "title" in updates:
         existing_docs = db.collection("crisis_events").where(
             filter=FieldFilter("title", "==", updates["title"])
@@ -218,7 +230,6 @@ def update_crisis(crisis_id: str, **kwargs):
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
     doc_ref.update(updates)
 
-    # Invalidate crisis cache so updated keywords take effect in future scans immediately
     from app.services.crisis_checker import invalidate_crisis_cache
     invalidate_crisis_cache()
 
@@ -250,7 +261,6 @@ def delete_crisis(crisis_id: str, **kwargs):
 
     doc_ref.delete()
 
-    # Invalidate crisis cache so deleted crisis is no longer matched in future scans
     from app.services.crisis_checker import invalidate_crisis_cache
     invalidate_crisis_cache()
 
@@ -270,14 +280,22 @@ def delete_crisis(crisis_id: str, **kwargs):
 @admin_bp.route("/admin/health", methods=["GET"])
 @_admin_required
 def admin_health(**kwargs):
+    import threading
     db = get_db()
 
+    # Check backup scheduler thread is alive
+    backup_thread_alive = any(
+        t.name == "backup_scheduler" and t.is_alive()
+        for t in threading.enumerate()
+    )
+
     return jsonify({
-        "status": "ok" if db else "degraded",
-        "database": "connected" if db else "disconnected",
-        "admin_user_id": kwargs["current_user_id"],
-        "admin_username": kwargs["current_username"],
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "status":               "ok" if db else "degraded",
+        "database":             "connected" if db else "disconnected",
+        "admin_user_id":        kwargs["current_user_id"],
+        "admin_username":       kwargs["current_username"],
+        "backup_scheduler":     "running" if backup_thread_alive else "stopped",
+        "timestamp":            datetime.now(timezone.utc).isoformat(),
     }), 200
 
 
@@ -317,7 +335,6 @@ def restore_backup(**kwargs):
         return jsonify({"error": "backup_file must be a string"}), 400
 
     # Strip any folder prefix the caller may have accidentally included
-    # e.g. "backups\\verity_backup_..." becomes "verity_backup_..."
     backup_file = Path(backup_file).name
 
     collection = data.get("collection")

@@ -13,9 +13,6 @@ CHARITY_NUMBER_PATTERNS = [
     r'\bcompany\s+no\.?\s*:?\s*\d{6,8}\b',
 ]
 
-# Patterns that specifically match UK-format charity numbers (6-8 consecutive
-# digits, no hyphens). Used to gate UK Charity Commission API calls so US EINs
-# and other national formats are never sent to the wrong registry.
 _UK_CHARITY_NUMBER_RE = re.compile(
     r'(?:charity\s*(?:no\.?|number|reg\.?|registration)?\s*:?\s*|'
     r'registered\s+charity\s*|'
@@ -25,7 +22,6 @@ _UK_CHARITY_NUMBER_RE = re.compile(
     re.IGNORECASE,
 )
 
-# EIN pattern: exactly XX-XXXXXXX format
 _EIN_RE = re.compile(r'\bein\s*:?\s*\d{2}-\d{7}\b', re.IGNORECASE)
 
 EMAIL_PATTERN = r'\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b'
@@ -65,7 +61,7 @@ TRANSPARENCY_TERMS_WEAK = [
     'tax exempt', 'charity registration', 'registered charity',
 ]
 
-UK_CHARITY_API     = "https://api.charitycommission.gov.uk/register/api/charitydetails/{}"
+UK_CHARITY_API = "https://api.charitycommission.gov.uk/register/api/charitydetails/{}"
 UK_CHARITY_TIMEOUT = 4
 
 _charity_cache: list[dict] | None = None
@@ -116,43 +112,15 @@ def _has_domain_matching_social(text: str, scanned_domain: str) -> bool:
 
 
 def _is_uk_charity_number(raw_number: str) -> bool:
-    """
-    Returns True only if the raw_number string looks like a UK charity number.
-
-    BUG FIX: Previously, any charity number found on the page — including US
-    EINs (format: XX-XXXXXXX like "93-1057665") — was sent to the UK Charity
-    Commission API. The regex r'\d{6,8}' extracted "1057665" from "EIN:
-    93-1057665" and sent it to the UK API, which returned 404, triggering a
-    +12 false positive penalty for every US charity with an EIN.
-
-    UK charity numbers are 6-8 consecutive digits with NO hyphens.
-    EINs always contain a hyphen (XX-XXXXXXX).
-    IRS/EIN patterns should never be sent to the UK API.
-
-    We check:
-    1. The raw string does NOT look like an EIN (XX-XXXXXXX format)
-    2. The number was found in a UK-style context (charity/registration number
-       followed by digits without hyphens)
-    """
-    # If it contains a hyphenated number pattern, it's likely a national
-    # registration format (EIN, etc.) — not a UK charity number
     if re.search(r'\d{2}-\d{7}', raw_number):
         return False
     if re.search(r'\d+-\d+', raw_number):
         return False
 
-    # Check it matches UK charity number context
     return bool(_UK_CHARITY_NUMBER_RE.search(raw_number))
 
 
 def _verify_uk_charity_number(raw_number: str) -> dict:
-    """
-    Verifies a number against the UK Charity Commission API.
-
-    Only called when _is_uk_charity_number() confirms the format is appropriate.
-    This prevents US EINs and other national formats from being incorrectly
-    checked against the UK register.
-    """
     number_match = re.search(r'\b(\d{6,8})\b(?!-)', raw_number)
     if not number_match:
         return {"legitimacy_bonus": 0, "risk_contribution": 0, "flag": None}
@@ -165,22 +133,25 @@ def _verify_uk_charity_number(raw_number: str) -> dict:
             headers={"Accept": "application/json"},
         )
         if response.status_code == 200:
-            data   = response.json()
-            name   = data.get("charity_name") or data.get("name", "")
+            data = response.json()
+            name = data.get("charity_name") or data.get("name", "")
             status = (data.get("charity_status") or data.get("status", "")).lower()
             if status in ("registered", "active", ""):
                 logger.debug("UK charity verified: %s → %s", number, name)
                 return {
-                    "legitimacy_bonus":  3, "risk_contribution": 0,
+                    "legitimacy_bonus": 3,
+                    "risk_contribution": 0,
                     "flag": f"Charity registration {number} verified with the UK Charity Commission ({name})",
                 }
             return {
-                "legitimacy_bonus":  0, "risk_contribution": 10,
+                "legitimacy_bonus": 0,
+                "risk_contribution": 10,
                 "flag": f"Charity number {number} belongs to a {status} charity ({name}) — no longer active",
             }
         if response.status_code == 404:
             return {
-                "legitimacy_bonus":  0, "risk_contribution": 12,
+                "legitimacy_bonus": 0,
+                "risk_contribution": 12,
                 "flag": f"Charity number {number} could not be found in the UK Charity Commission register",
             }
         return {"legitimacy_bonus": 0, "risk_contribution": 0, "flag": None}
@@ -200,7 +171,7 @@ def _get_org_info_weights() -> dict:
 def _email_domain_matches(email_domain: str, charity_domain: str) -> bool:
     if not email_domain or not charity_domain:
         return False
-    email_domain   = email_domain.lower().strip()
+    email_domain = email_domain.lower().strip()
     charity_domain = charity_domain.lower().strip()
     if email_domain == charity_domain:
         return True
@@ -209,10 +180,59 @@ def _email_domain_matches(email_domain: str, charity_domain: str) -> bool:
     return False
 
 
+def _is_clean_email(email: str) -> bool:
+    email = email.strip()
+    if not email:
+        return False
+
+    lowered = email.lower()
+
+    if lowered.startswith(("filler@", "example@", "test@", "sample@", "demo@")):
+        return False
+
+    if any(skip in lowered for skip in ["noreply", "no-reply", "donotreply", "pixel", "cdn"]):
+        return False
+
+    if not re.fullmatch(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", email):
+        return False
+
+    local, domain = email.rsplit("@", 1)
+
+    if ".." in email or domain.startswith(".") or domain.endswith("."):
+        return False
+
+    for part in domain.split("."):
+        if len(part) > 24:
+            return False
+
+    if re.search(r"(home|about|contact|menu|donate|login|signup|register)$", domain, re.IGNORECASE):
+        return False
+
+    return True
+
+
+def _normalise_and_filter_emails(emails: list[str]) -> list[str]:
+    seen: set[str] = set()
+    cleaned: list[str] = []
+
+    for email in emails:
+        candidate = email.strip().lower()
+        if not _is_clean_email(candidate):
+            continue
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        cleaned.append(candidate)
+
+    return cleaned
+
+
 def _cross_check_with_firestore(scanned_domain: str, emails_found: list[str]) -> dict:
     default = {
-        "legitimacy_bonus": 0, "impersonation_flag": False,
-        "impersonation_detail": None, "matched_charity": None,
+        "legitimacy_bonus": 0,
+        "impersonation_flag": False,
+        "impersonation_detail": None,
+        "matched_charity": None,
     }
 
     if not scanned_domain:
@@ -224,7 +244,7 @@ def _cross_check_with_firestore(scanned_domain: str, emails_found: list[str]) ->
 
     clean_scan = scanned_domain.lower().replace("www.", "").split(":")[0].strip()
     scan_parts = clean_scan.split(".")
-    scan_root  = ".".join(scan_parts[-2:]) if len(scan_parts) >= 2 else clean_scan
+    scan_root = ".".join(scan_parts[-2:]) if len(scan_parts) >= 2 else clean_scan
 
     by_domain: dict[str, dict] = {}
     for c in charities:
@@ -244,15 +264,16 @@ def _cross_check_with_firestore(scanned_domain: str, emails_found: list[str]) ->
         email_ok = not emails_found
         for e in emails_found:
             e_domain = e.split("@")[1].lower() if "@" in e else ""
-            if _email_domain_matches(e_domain, clean_scan) or \
-               _email_domain_matches(e_domain, charity_domain):
+            if _email_domain_matches(e_domain, clean_scan) or _email_domain_matches(e_domain, charity_domain):
                 email_ok = True
                 break
         if email_ok:
             logger.debug("org_info: %s confirmed as %s", clean_scan, record.get("name"))
             return {
-                "legitimacy_bonus": 5, "impersonation_flag": False,
-                "impersonation_detail": None, "matched_charity": record.get("name"),
+                "legitimacy_bonus": 5,
+                "impersonation_flag": False,
+                "impersonation_detail": None,
+                "matched_charity": record.get("name"),
             }
 
     for email in emails_found:
@@ -274,44 +295,33 @@ def _cross_check_with_firestore(scanned_domain: str, emails_found: list[str]) ->
             )
             logger.warning("org_info: impersonation — %s email on %s", e_domain, clean_scan)
             return {
-                "legitimacy_bonus": 0, "impersonation_flag": True,
-                "impersonation_detail": detail, "matched_charity": charity_record.get("name"),
+                "legitimacy_bonus": 0,
+                "impersonation_flag": True,
+                "impersonation_detail": detail,
+                "matched_charity": charity_record.get("name"),
             }
 
     return default
 
 
 def check_org_info(text: str, scanned_domain: str = "") -> dict:
-    """
-    Analyses page text for organisational legitimacy signals.
-
-    BUG FIX: EIN numbers (US format: XX-XXXXXXX) were previously extracted by
-    the generic \d{6,8} regex and sent to the UK Charity Commission API, which
-    returned 404 → +12 false positive penalty for every US charity with an EIN.
-
-    Fix: _is_uk_charity_number() gates all UK API calls. Any number containing
-    a hyphen (EIN, company registration numbers in XX-XXXXXXX format) is
-    excluded from the UK API check. Only 6-8 consecutive-digit numbers in
-    UK charity number contexts are verified.
-    """
     if not text:
         logger.debug("org_info_checker received empty text")
         return _empty_result()
 
     w = _get_org_info_weights()
-    NO_INFO_PENALTY       = w.get("no_info_penalty",             8)
-    IMPERSONATION_PENALTY = w.get("impersonation_penalty",      15)
-    FIRESTORE_BONUS_HIGH  = w.get("firestore_bonus_high",       -8)
-    FIRESTORE_BONUS_MED   = w.get("firestore_bonus_med",        -3)
-    FIRESTORE_SCORE_HIGH  = w.get("firestore_score_threshold",   5)
+    NO_INFO_PENALTY = w.get("no_info_penalty", 8)
+    IMPERSONATION_PENALTY = w.get("impersonation_penalty", 15)
+    FIRESTORE_BONUS_HIGH = w.get("firestore_bonus_high", -8)
+    FIRESTORE_BONUS_MED = w.get("firestore_bonus_med", -3)
+    FIRESTORE_SCORE_HIGH = w.get("firestore_score_threshold", 5)
 
     text_lower = text.lower()
     flags: list[str] = []
     text_legitimacy_score: int = 0
-    registry_risk:          int = 0
-    registry_bonus:         int = 0
+    registry_risk: int = 0
+    registry_bonus: int = 0
 
-    # 1. Charity numbers (+4)
     charity_numbers: list[str] = []
     for pattern in CHARITY_NUMBER_PATTERNS:
         charity_numbers.extend(re.findall(pattern, text, re.IGNORECASE))
@@ -324,22 +334,19 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
             f"registration {'number' if count == 1 else 'numbers'} found on this page"
         )
 
-        # BUG FIX: Only call UK charity API for UK-format numbers.
-        # EINs and other national formats are skipped.
         first_number = charity_numbers[0]
         if _is_uk_charity_number(first_number):
             uk = _verify_uk_charity_number(first_number)
             if uk["flag"]:
                 flags.append(uk["flag"])
             registry_bonus = uk.get("legitimacy_bonus", 0)
-            registry_risk  = uk.get("risk_contribution", 0)
+            registry_risk = uk.get("risk_contribution", 0)
         else:
             logger.debug(
                 "org_info: charity number '%s' is not UK format — skipping UK API check",
                 first_number,
             )
 
-    # 2. Phone numbers (+3)
     phones: list[str] = []
     for p in PHONE_PATTERNS:
         phones.extend(re.findall(p, text))
@@ -350,32 +357,31 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
             f"{'A phone number' if count == 1 else str(count) + ' phone numbers'} found on this page"
         )
 
-    # 3. Email addresses (+2)
-    emails = re.findall(EMAIL_PATTERN, text)
-    contact_emails = [
-        e for e in emails
-        if not any(skip in e for skip in ["noreply", "no-reply", "pixel", "cdn"])
-    ]
+    raw_emails = re.findall(EMAIL_PATTERN, text)
+    contact_emails = _normalise_and_filter_emails(raw_emails)
+
     if contact_emails:
         text_legitimacy_score += 2
         count = len(contact_emails)
         flags.append(
             f"{'An email address' if count == 1 else str(count) + ' email addresses'} found on this page"
         )
+    elif raw_emails:
+        logger.debug(
+            "org_info: discarded %d malformed or non-contact email candidates",
+            len(raw_emails),
+        )
 
-    # 4. Structured address (+2)
     has_address = _has_structured_address(text)
     if has_address:
         text_legitimacy_score += 2
         flags.append("A physical address is listed on this page")
 
-    # 5. Domain-matched social (+1)
     has_domain_social = _has_domain_matching_social(text, scanned_domain)
     if has_domain_social:
         text_legitimacy_score += 1
         flags.append("Social media presence linked to this organisation's name")
 
-    # 6. Weak transparency terms — informational only, zero score impact
     weak_found = [t for t in TRANSPARENCY_TERMS_WEAK if t in text_lower]
     if weak_found:
         flags.append(
@@ -383,12 +389,11 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
             f"note: these terms can appear on any website and are not independently verified"
         )
 
-    # 7. Firestore cross-check
     fs = _cross_check_with_firestore(scanned_domain, contact_emails)
-    impersonation_flag   = fs["impersonation_flag"]
+    impersonation_flag = fs["impersonation_flag"]
     impersonation_detail = fs["impersonation_detail"]
-    matched_charity      = fs["matched_charity"]
-    firestore_bonus      = fs["legitimacy_bonus"]
+    matched_charity = fs["matched_charity"]
+    firestore_bonus = fs["legitimacy_bonus"]
 
     firestore_flags: list[str] = []
     if firestore_bonus > 0:
@@ -402,7 +407,6 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
 
     flags = firestore_flags + flags
 
-    # ── Risk contribution ─────────────────────────────────────────────────────
     if impersonation_flag:
         risk_contribution = IMPERSONATION_PENALTY
 
@@ -423,10 +427,8 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
             risk_contribution -= 3
 
     else:
-        # Text signals present but no Firestore confirmation → 0
         risk_contribution = 0
 
-    # UK registry failure penalty only applies to actual UK numbers
     if registry_risk > 0:
         risk_contribution = max(risk_contribution, 0) + registry_risk
 
@@ -434,38 +436,44 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
 
     logger.debug(
         "org_info: text_legitimacy=%d risk=%d firestore_confirmed=%s "
-        "impersonation=%s matched=%s weak_terms=%d registry_risk=%d",
-        text_legitimacy_score, risk_contribution,
-        bool(firestore_bonus), impersonation_flag, matched_charity,
-        len(weak_found), registry_risk,
+        "impersonation=%s matched=%s weak_terms=%d registry_risk=%d emails=%d(raw=%d)",
+        text_legitimacy_score,
+        risk_contribution,
+        bool(firestore_bonus),
+        impersonation_flag,
+        matched_charity,
+        len(weak_found),
+        registry_risk,
+        len(contact_emails),
+        len(raw_emails),
     )
 
     return {
-        "charity_numbers_found":    charity_numbers[:5],
-        "emails_found":             contact_emails[:5],
-        "phones_found":             phones[:5],
-        "has_address":              has_address,
-        "has_social_links":         has_domain_social,
+        "charity_numbers_found": charity_numbers[:5],
+        "emails_found": contact_emails[:5],
+        "phones_found": phones[:5],
+        "has_address": has_address,
+        "has_social_links": has_domain_social,
         "transparency_terms_found": weak_found[:5],
-        "legitimacy_score":         text_legitimacy_score,
-        "risk_contribution":        risk_contribution,
-        "impersonation_flag":       impersonation_flag,
-        "matched_charity":          matched_charity,
-        "flags":                    flags,
+        "legitimacy_score": text_legitimacy_score,
+        "risk_contribution": risk_contribution,
+        "impersonation_flag": impersonation_flag,
+        "matched_charity": matched_charity,
+        "flags": flags,
     }
 
 
 def _empty_result() -> dict:
     return {
-        "charity_numbers_found":    [],
-        "emails_found":             [],
-        "phones_found":             [],
-        "has_address":              False,
-        "has_social_links":         False,
+        "charity_numbers_found": [],
+        "emails_found": [],
+        "phones_found": [],
+        "has_address": False,
+        "has_social_links": False,
         "transparency_terms_found": [],
-        "legitimacy_score":         0,
-        "risk_contribution":        0,
-        "impersonation_flag":       False,
-        "matched_charity":          None,
-        "flags":                    ["Page content was not available for analysis"],
+        "legitimacy_score": 0,
+        "risk_contribution": 0,
+        "impersonation_flag": False,
+        "matched_charity": None,
+        "flags": ["Page content was not available for analysis"],
     }
