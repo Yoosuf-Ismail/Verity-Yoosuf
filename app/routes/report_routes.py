@@ -79,6 +79,7 @@ def submit_report():
     if "url" not in data:
         return jsonify({"error": "url is required"}), 400
 
+    # Accept 'reasons' list or legacy single 'reason' string
     reasons = data.get("reasons", [])
     if not reasons and data.get("reason"):
         reasons = [data.get("reason")]
@@ -198,6 +199,16 @@ def get_valid_reasons():
 
 @report_bp.route("/reports", methods=["GET"])
 def list_reports():
+    """
+    Returns community reports ordered by upvotes descending.
+
+    Query params (optional):
+        crisis (str): Filter by crisis name e.g. ?crisis=Gaza
+        status (str): Filter by status e.g. ?status=pending
+
+    Returns:
+        200 with list of report documents.
+    """
     crisis_filter = request.args.get("crisis")
     country_filter = request.args.get("country_id")
     status_filter = request.args.get("status")
@@ -226,6 +237,15 @@ def list_reports():
 
 @report_bp.route("/reports/upvote", methods=["POST"])
 def upvote_report():
+    """
+    Increments upvote count on a community report by 1.
+
+    Request body (JSON):
+        report_id (str, required): Firestore document ID of the report.
+
+    Returns:
+        200 on success. 400 if missing. 503 if database down.
+    """
     data = request.get_json()
     if not data or "report_id" not in data:
         return jsonify({"error": "report_id is required"}), 400

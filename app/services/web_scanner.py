@@ -13,6 +13,7 @@ logger = get_logger(__name__)
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
+<<<<<<< HEAD
 ENABLE_JS_RENDERING = os.getenv("ENABLE_JS_RENDERING", "false").lower() == "true"
 
 JS_UPGRADE_THRESHOLD = 200
@@ -36,6 +37,12 @@ _HIGH_VALUE_PATHS: list[list[str]] = [
     ["/about", "/about-us", "/about_us", "/who-we-are", "/our-story"],
 ]
 
+=======
+ENABLE_JS_RENDERING = os.getenv("ENABLE_JS_RENDERING", "true").lower() == "true"
+
+JS_UPGRADE_THRESHOLD = 200
+
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
 USER_AGENTS = [
     (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -46,6 +53,7 @@ USER_AGENTS = [
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:124.0) "
         "Gecko/20100101 Firefox/124.0"
     ),
+<<<<<<< HEAD
     (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/605.1.15 (KHTML, like Gecko) "
@@ -119,10 +127,21 @@ def _check_title_impersonation(title: str, domain: str) -> dict:
         }
 
     return {}
+=======
+]
+
+BASE_HEADERS = {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Connection": "keep-alive",
+    "Upgrade-Insecure-Requests": "1",
+}
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
 
 
 def _parse_html(html: str, url: str) -> dict:
     """
+<<<<<<< HEAD
     Extracts title, clean body text, contact text, and links from raw HTML.
 
     BUG FIX (links): Links are now extracted BEFORE footer/header/nav are
@@ -130,6 +149,18 @@ def _parse_html(html: str, url: str) -> dict:
     any donate buttons, payment embeds, or social links in those regions.
     """
     soup  = BeautifulSoup(html, "html.parser")
+=======
+    Extracts title, clean text, and links from raw HTML.
+
+    Args:
+        html: Raw HTML string.
+        url:  Source URL (used for logging).
+
+    Returns:
+        dict with title, text, links.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
     title = soup.title.string.strip() if soup.title and soup.title.string else ""
 
     # Extract contact regions BEFORE stripping
@@ -149,6 +180,10 @@ def _parse_html(html: str, url: str) -> dict:
         tag.decompose()
 
     text = " ".join(soup.get_text().split())
+<<<<<<< HEAD
+=======
+    links = [a.get("href", "") for a in soup.find_all("a", href=True)]
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
 
     return {
         "title":        title,
@@ -158,6 +193,7 @@ def _parse_html(html: str, url: str) -> dict:
     }
 
 
+<<<<<<< HEAD
 def _scrape_single(url: str, attempt_user_agent_idx: int = 0) -> dict:
     """
     Makes a single HTTP request and returns parsed content.
@@ -368,12 +404,81 @@ def _merge_page_results(pages: list[dict]) -> tuple[str, str, list[str]]:
         " ".join(all_contact),
         all_links,
     )
+=======
+def _scrape_basic(url: str) -> dict:
+    """
+    Basic scrape with lightweight retry/fallback behavior.
+
+    Tries twice with slightly different browser-like headers.
+    Retries once for common temporary/blocking HTTP statuses.
+    """
+    session = requests.Session()
+    last_error = "Scraping failed"
+
+    for attempt in range(2):
+        headers = {
+            **BASE_HEADERS,
+            "User-Agent": USER_AGENTS[attempt % len(USER_AGENTS)],
+            "Referer": "https://www.google.com/",
+        }
+
+        try:
+            response = session.get(
+                url,
+                headers=headers,
+                timeout=20,
+                allow_redirects=True,
+                verify=False,
+            )
+            response.raise_for_status()
+            parsed = _parse_html(response.text, url)
+
+            return {
+                "success": True,
+                "title": parsed["title"],
+                "text": parsed["text"],
+                "links": parsed["links"],
+                "error": None,
+                "method": "basic",
+            }
+
+        except requests.exceptions.Timeout:
+            last_error = "Request timed out"
+
+        except requests.exceptions.SSLError:
+            last_error = "SSL error — site has certificate issues"
+
+        except requests.exceptions.ConnectionError:
+            last_error = "Could not connect to website"
+
+        except requests.exceptions.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else "unknown"
+            last_error = f"HTTP {status}"
+
+            # Retry only for temporary/blocking style errors
+            if status not in (403, 429, 500, 502, 503, 504):
+                break
+
+        except Exception as exc:
+            last_error = str(exc)
+            break
+
+    return {
+        "success": False,
+        "title": "",
+        "text": "",
+        "links": [],
+        "error": last_error,
+        "method": "basic",
+    }
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
 
 
 def _scrape_with_js(url: str) -> dict:
     try:
         from requests_html import HTMLSession  # type: ignore[import]
 
+<<<<<<< HEAD
         session  = HTMLSession()
         response = session.get(
             url,
@@ -383,10 +488,27 @@ def _scrape_with_js(url: str) -> dict:
             verify=False,
         )
         response.html.render(timeout=10, sleep=1)
+=======
+        session = HTMLSession()
+        response = session.get(
+            url,
+            headers={
+                **BASE_HEADERS,
+                "User-Agent": USER_AGENTS[0],
+                "Referer": "https://www.google.com/",
+            },
+            timeout=20,
+            verify=False,
+        )
+
+        response.html.render(timeout=10, sleep=2)
+
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
         parsed = _parse_html(response.html.html, url)
         session.close()
 
         return {
+<<<<<<< HEAD
             "success":             True,
             "title":               parsed["title"],
             "text":                parsed["text"],
@@ -420,10 +542,45 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
     addresses on /contact or /about pages — not the homepage. This caused
     org_info_checker to find no contact signals even for legitimate charities,
     triggering a false "no info" penalty.
+=======
+            "success": True,
+            "title": parsed["title"],
+            "text": parsed["text"],
+            "links": parsed["links"],
+            "error": None,
+            "method": "js_rendered",
+        }
+
+    except ImportError:
+        logger.warning(
+            "requests-html not installed — JS rendering unavailable. "
+            "Install with: pip install requests-html"
+        )
+        return {
+            "success": False,
+            "title": "",
+            "text": "",
+            "links": [],
+            "error": "JS rendering not available",
+            "method": "js_rendered",
+        }
+
+    except Exception as exc:
+        logger.warning("JS rendering failed for %s: %s", url, exc)
+        return {
+            "success": False,
+            "title": "",
+            "text": "",
+            "links": [],
+            "error": f"JS rendering failed: {str(exc)}",
+            "method": "js_rendered",
+        }
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
 
     Now: after scraping the homepage, we concurrently scrape up to 2 additional
     high-value pages (/contact, /about) and merge their text content.
 
+<<<<<<< HEAD
     Timing guarantee (NFR: scan results within 20 seconds):
     - All 3 pages scrape CONCURRENTLY (ThreadPoolExecutor, max_workers=3)
     - Wall time = max(homepage, contact, about) ≈ same as single page
@@ -449,13 +606,20 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
 
     homepage_text_length    = len(homepage.get("text", ""))
     homepage_contact_length = len(homepage.get("contact_text", ""))
+=======
+def scrape_webpage(url: str) -> dict:
+    basic_result = _scrape_basic(url)
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
 
     logger.debug(
         "Homepage scrape for %s: success=%s text=%d contact=%d",
         url, homepage["success"], homepage_text_length, homepage_contact_length,
     )
 
+<<<<<<< HEAD
     # ── Step 2: JS rendering fallback ────────────────────────────────────────
+=======
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
     should_try_js = (
         ENABLE_JS_RENDERING
         and (
@@ -464,6 +628,15 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
         )
     )
     if should_try_js:
+<<<<<<< HEAD
+=======
+        logger.debug(
+            "Upgrading to JS rendering for %s "
+            "(basic text length: %d, threshold: %d)",
+            url, basic_text_length, JS_UPGRADE_THRESHOLD,
+        )
+
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
         js_result = _scrape_with_js(url)
         if js_result["success"] and len(js_result.get("text", "")) > homepage_text_length:
             homepage = js_result
@@ -488,6 +661,7 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
     internal_links   = _extract_internal_links(homepage.get("links", []), url)
     secondary_urls   = _find_secondary_pages(internal_links, url)
 
+<<<<<<< HEAD
     logger.debug(
         "Multi-page scrape for %s: found %d internal links, selected %d secondary pages: %s",
         url, len(internal_links), len(secondary_urls), secondary_urls,
@@ -534,8 +708,19 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
         url, pages_scraped, 1 + len(secondary_urls),
         len(combined_text), len(combined_contact),
     )
+=======
+    if basic_result["success"]:
+        return basic_result
+
+    error_msg = basic_result.get("error", "Scraping failed")
+    if js_result is not None:
+        js_error = js_result.get("error", "")
+        if js_error:
+            error_msg = f"{error_msg}; JS render: {js_error}"
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
 
     return {
+<<<<<<< HEAD
         "success":             True,
         "title":               homepage.get("title", ""),
         "text":                combined_text,
@@ -546,3 +731,12 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
         "title_impersonation": homepage.get("title_impersonation", {}),
         "pages_scraped":       pages_scraped,
     }
+=======
+        "success": False,
+        "title": "",
+        "text": "",
+        "links": [],
+        "error": error_msg,
+        "method": "both_failed",
+    }
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6

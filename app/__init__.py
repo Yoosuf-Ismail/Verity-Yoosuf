@@ -7,6 +7,7 @@ import time
 from flask import Flask
 from flask_cors import CORS
 
+<<<<<<< HEAD
 
 def _schedule_daily_backup(app: Flask) -> None:
     """
@@ -46,6 +47,8 @@ def _schedule_daily_backup(app: Flask) -> None:
     thread.start()
 
 
+=======
+>>>>>>> a7c3abe230f4105fdc82616a5e55aad770a6b2e6
 def create_app() -> Flask:
     """
     Creates and configures the Flask application.
@@ -68,6 +71,10 @@ def create_app() -> Flask:
     # Connect to Firebase Firestore
     from app.services.database_service import init_firebase
     init_firebase()
+
+    # ---> NEW: Initialize the RoBERTa ML Model <---
+    from app.services.roberta_service import init_roberta
+    init_roberta()
 
     # Register clean JSON error handlers
     from app.utils.error_handler import register_error_handlers
