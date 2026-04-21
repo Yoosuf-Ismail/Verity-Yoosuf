@@ -33,12 +33,12 @@ scan_bp = Blueprint("scan", __name__)
 
 
 class ErrorCode:
-    SCRAPE_FAILED      = "SCRAPE_FAILED"
+    SCRAPE_FAILED = "SCRAPE_FAILED"
     DEPENDENCY_MISSING = "DEPENDENCY_MISSING"
-    MODULE_TIMEOUT     = "MODULE_TIMEOUT"
-    MODULE_ERROR       = "MODULE_ERROR"
-    BLACKLIST_TIMEOUT  = "BLACKLIST_TIMEOUT"
-    SSL_UNREACHABLE    = "SSL_UNREACHABLE"
+    MODULE_TIMEOUT = "MODULE_TIMEOUT"
+    MODULE_ERROR = "MODULE_ERROR"
+    BLACKLIST_TIMEOUT = "BLACKLIST_TIMEOUT"
+    SSL_UNREACHABLE = "SSL_UNREACHABLE"
 
 
 def _module_ok(result: dict) -> dict:
@@ -51,16 +51,6 @@ def _module_failed(error_code: str, error_message: str, risk_contribution: int =
         "error_code": error_code,
         "error_message": error_message,
         "risk_contribution": risk_contribution,
-        "flags": [],
-    }
-
-
-def _module_skipped(reason: str = "Page text unavailable") -> dict:
-    return {
-        "status": "skipped",
-        "error_code": ErrorCode.DEPENDENCY_MISSING,
-        "error_message": reason,
-        "risk_contribution": 0,
         "flags": [],
     }
 
@@ -95,7 +85,7 @@ def _classify_module_result(name: str, result: dict) -> dict:
 
 
 _NON_CRITICAL = {"urgency", "crypto", "org_info", "similarity", "crisis", "ssl"}
-_CRITICAL     = {"url_validation", "scraper", "domain"}
+_CRITICAL = {"url_validation", "scraper", "domain"}
 
 
 def _derive_scan_status(module_statuses: dict) -> tuple[str, bool, list[str]]:
@@ -174,7 +164,6 @@ def scan_url():
     module_statuses: dict = {}
     _default: dict = {"risk_contribution": 0, "flags": [], "error": "Module failed"}
 
-    # ── Step 1: Validate URL ─────────────────────────────────────────────────
     validation = validate_url(url)
     if not validation["valid"]:
         return jsonify({"error": validation["error"]}), 422
@@ -183,7 +172,6 @@ def scan_url():
     url = validation["url"]
     clean_domain = _clean_domain_for_lookup(domain)
 
-    # ── Step 2: Parallel Phase A — scrape + domain + SSL + blacklist + similarity ─
     with ThreadPoolExecutor(max_workers=5) as executor:
         f_scrape = executor.submit(
             lambda: safe_run(
@@ -198,6 +186,14 @@ def scan_url():
                     "error": "Scrape failed",
                     "title_impersonation": {},
                     "payment_signals": {"has_donation_signals": False, "signals": []},
+                    "page_anomaly": {
+                        "anomaly_type": None,
+                        "risk_contribution": 0,
+                        "flags": [],
+                        "matched_soft_404_patterns": [],
+                        "matched_low_value_patterns": [],
+                    },
+                    "ml_reasoning_hints": [],
                     "pages_scraped": 0,
                 },
                 label="web_scanner",
@@ -216,8 +212,15 @@ def scan_url():
 
     page_text = scrape_result.get("text", "")
     scrape_ok = bool(page_text)
+    page_anomaly_result = scrape_result.get("page_anomaly", {
+        "anomaly_type": None,
+        "risk_contribution": 0,
+        "flags": [],
+        "matched_soft_404_patterns": [],
+        "matched_low_value_patterns": [],
+    })
+    ml_reasoning_hints = scrape_result.get("ml_reasoning_hints", [])
 
-    # ── Step 3: Text-dependent modules (parallel, only if scrape succeeded) ─
     if scrape_ok:
         with ThreadPoolExecutor(max_workers=4) as executor:
             f_org = executor.submit(lambda: safe_run(check_org_info, page_text, clean_domain, default=_default))
@@ -246,10 +249,14 @@ def scan_url():
             urgency_result = f_urgency.result()
             ml_result = f_ml.result()
     else:
-        org_info_result = crypto_result = urgency_result = {"risk_contribution": 0, "flags": []}
+        org_info_result = {"risk_contribution": 0, "flags": []}
+        crypto_result = {"risk_contribution": 0, "flags": []}
+        urgency_result = {"risk_contribution": 0, "flags": []}
         ml_result = {"label": "unknown", "confidence": 0.0}
 
-    # ── Step 4: Crisis check ─────────────────────────────────────────────────
+    if isinstance(ml_result, dict):
+        ml_result["reasoning"] = ml_reasoning_hints
+
     crisis_result = safe_run(
         check_crisis_timeline,
         clean_domain,
@@ -257,14 +264,13 @@ def scan_url():
         default=_default,
     )
 
-    # ── Step 5: Verified charity check ───────────────────────────────────────
     verified_charity = safe_run(check_if_verified_charity, clean_domain, default=None)
 
-    # ── Step 6: Build module statuses ────────────────────────────────────────
     module_statuses["scraper"] = (
         _module_ok({
             "pages_scraped": scrape_result.get("pages_scraped", 0),
             "payment_signals": scrape_result.get("payment_signals", {"has_donation_signals": False, "signals": []}),
+            "page_anomaly": page_anomaly_result,
         })
         if scrape_ok
         else _module_failed(ErrorCode.SCRAPE_FAILED, "Scrape failed")
@@ -278,10 +284,10 @@ def scan_url():
     module_statuses["urgency"] = _classify_module_result("urgency", urgency_result)
     module_statuses["roberta_ml"] = _classify_module_result("roberta_ml", ml_result)
     module_statuses["crisis"] = _classify_module_result("crisis", crisis_result)
+    module_statuses["page_anomaly"] = _module_ok(page_anomaly_result)
 
     scan_status, scan_complete, warning_codes = _derive_scan_status(module_statuses)
 
-    # ── Step 7: Score ────────────────────────────────────────────────────────
     risk = calculate_risk_score(
         ssl=ssl_result,
         domain=domain_result,
@@ -294,13 +300,13 @@ def scan_url():
         crisis=crisis_result,
         title=scrape_result.get("title_impersonation", {}),
         ml=ml_result,
+        page_anomaly=page_anomaly_result,
         scan_complete=scan_complete,
         scraper_failed=not scrape_ok,
         payment_signals=scrape_result.get("payment_signals", {"has_donation_signals": False, "signals": []}),
         is_verified_charity=bool(verified_charity),
     )
 
-    # ── Step 8: Confidence ───────────────────────────────────────────────────
     confidence = calculate_confidence(
         module_statuses=module_statuses,
         score=risk["score"],
@@ -317,14 +323,12 @@ def scan_url():
     )
     user_report_warning = _build_result_warning(scan_status, warning_codes, module_statuses)
 
-    # ── Step 9: Crisis side-effects ──────────────────────────────────────────
     matched_crisis_id: str | None = crisis_result.get("matched_crisis_id")
     matched_crisis_name: str | None = crisis_result.get("matched_crisis")
 
     if matched_crisis_id and risk["verdict"] in ("HIGH_RISK", "SUSPICIOUS"):
         safe_run(increment_crisis_scam_count, matched_crisis_id, default=None)
 
-    # ── Step 10: Verified charities list for response ────────────────────────
     verified_charities_list: list[dict] = []
     if matched_crisis_id:
         verified_charities_list = safe_run(
@@ -333,7 +337,6 @@ def scan_url():
             default=[],
         ) or []
 
-    # ── Step 11: Build and save scan document ────────────────────────────────
     scan_document: dict = {
         "url": url,
         "domain": domain,
@@ -359,18 +362,20 @@ def scan_url():
             "pages_scraped": scrape_result.get("pages_scraped", 0),
             "page_title": scrape_result.get("title", ""),
             "payment_signals": scrape_result.get("payment_signals", {"has_donation_signals": False, "signals": []}),
+            "page_anomaly": page_anomaly_result,
         },
     }
 
     save_scan_result(scan_document)
 
     logger.info(
-        "Scan complete: domain=%s score=%d verdict=%s confidence=%s crisis=%s",
+        "Scan complete: domain=%s score=%d verdict=%s confidence=%s crisis=%s anomaly=%s",
         clean_domain,
         risk["score"],
         risk["verdict"],
         confidence,
         matched_crisis_name,
+        page_anomaly_result.get("anomaly_type"),
     )
 
     return jsonify(scan_document), 200
@@ -379,7 +384,6 @@ def scan_url():
 @scan_bp.route("/scan/history", methods=["GET"])
 @require_auth
 def scan_history(**kwargs):
-    """Returns the authenticated user's scan history."""
     from app.services.database_service import get_user_scan_history
     history = safe_run(get_user_scan_history, kwargs["current_user_id"], default=[])
     return jsonify({"scans": history or [], "count": len(history or [])}), 200
@@ -387,9 +391,6 @@ def scan_history(**kwargs):
 
 @scan_bp.route("/scan/test-urls", methods=["GET"])
 def test_urls():
-    """
-    Returns example URLs for testing the scanner.
-    """
     return jsonify({
         "legitimate": [
             "https://www.unicef.org",
@@ -400,6 +401,8 @@ def test_urls():
             "https://www.wfp.org",
             "https://www.unhcr.org",
             "https://www.mercycorps.org",
+            "https://www.rescue.org",
+            "https://www.pcrf.net",
         ],
         "scam_patterns": [
             "https://ukraine-emergency-relief-fund.xyz",

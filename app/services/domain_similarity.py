@@ -334,7 +334,7 @@ def check_domain_similarity(domain: str) -> dict:
         return {
             "similarity_percent": float(best_score),
             "best_match":         best_match,
-            "risk_contribution":  2,
+            "risk_contribution":  5,
             "flags": [
                 f"Domain name has some similarity to known charity {best_match} "
                 f"({round(best_score)}% match)"

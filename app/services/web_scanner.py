@@ -1,4 +1,5 @@
 import os
+import re
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urljoin, urlparse
@@ -7,6 +8,7 @@ import requests
 import urllib3
 from bs4 import BeautifulSoup
 
+from app.services.config_loader import get_title_brand_checks
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -14,7 +16,6 @@ logger = get_logger(__name__)
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 ENABLE_JS_RENDERING = os.getenv("ENABLE_JS_RENDERING", "false").lower() == "true"
-
 JS_UPGRADE_THRESHOLD = 200
 
 BASIC_TIMEOUT = 10
@@ -51,29 +52,113 @@ BASE_HEADERS = {
 }
 
 _TITLE_BRAND_CHECKS: list[tuple[str, str]] = [
-    ("ledger", "ledger.com"),
-    ("metamask", "metamask.io"),
-    ("coinbase", "coinbase.com"),
-    ("binance", "binance.com"),
-    ("trezor", "trezor.io"),
-    ("kraken", "kraken.com"),
-    ("exodus", "exodus.com"),
-    ("paypal", "paypal.com"),
-    ("stripe", "stripe.com"),
-    ("amazon", "amazon."),
-    ("apple", "apple.com"),
-    ("microsoft", "microsoft.com"),
-    ("google", "google.com"),
-    ("unicef", "unicef."),
-    ("red cross", "redcross"),
-    ("red crescent", "redcrescent"),
-    ("oxfam", "oxfam."),
-    ("save the children", "savethechildren"),
-    ("doctors without borders", "msf.org"),
-    ("world food programme", "wfp.org"),
-    ("unhcr", "unhcr.org"),
-    ("mercy corps", "mercycorps.org"),
+    (item["keyword"], item["canonical_domain"])
+    for item in get_title_brand_checks()
 ]
+
+_CONTACT_SECTION_SELECTORS = [
+    "footer",
+    "header",
+    "address",
+    "[class*='contact']",
+    "[id*='contact']",
+    "[class*='about']",
+    "[id*='about']",
+]
+
+_SOFT_404_PATTERNS = [
+    r"\b404\b",
+    r"\bpage not found\b",
+    r"\boops\b",
+    r"\bthe page you(?:'|’)re looking for\b",
+    r"\bseems to have wandered off\b",
+    r"\bwe can help you find your way back\b",
+    r"\bnot found\b",
+    r"\berror 404\b",
+    r"\bthis page does not exist\b",
+    r"\bthe page you requested could not be found\b",
+]
+
+_LOW_VALUE_PAGE_PATTERNS = [
+    r"\bcoming soon\b",
+    r"\bunder construction\b",
+    r"\btemporarily unavailable\b",
+    r"\bservice unavailable\b",
+]
+
+
+def _normalise_text_blocks(blocks: list[str]) -> str:
+    cleaned: list[str] = []
+    for block in blocks:
+        if not block:
+            continue
+        normalised = re.sub(r"[ \t]+", " ", block)
+        normalised = re.sub(r"\n{3,}", "\n\n", normalised)
+        normalised = normalised.strip()
+        if normalised:
+            cleaned.append(normalised)
+    return "\n\n".join(cleaned)
+
+
+def _extract_visible_text_with_boundaries(soup: BeautifulSoup) -> str:
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+
+    blocks: list[str] = []
+
+    containers = soup.find_all(["main", "article", "section", "div", "p", "li", "h1", "h2", "h3", "h4"])
+    if not containers:
+        containers = [soup]
+
+    for tag in containers:
+        text = tag.get_text(separator=" ", strip=True)
+        if text and len(text) >= 2:
+            blocks.append(text)
+
+    seen: set[str] = set()
+    unique_blocks: list[str] = []
+    for block in blocks:
+        if block not in seen:
+            seen.add(block)
+            unique_blocks.append(block)
+
+    return _normalise_text_blocks(unique_blocks)
+
+
+def _extract_contact_sections(soup: BeautifulSoup) -> str:
+    blocks: list[str] = []
+
+    for selector in _CONTACT_SECTION_SELECTORS:
+        try:
+            for tag in soup.select(selector):
+                text = tag.get_text(separator=" ", strip=True)
+                if text:
+                    blocks.append(text)
+        except Exception:
+            continue
+
+    for a in soup.find_all("a", href=True):
+        href = str(a.get("href", ""))
+        if href.startswith("mailto:") or href.startswith("tel:"):
+            blocks.append(href)
+
+    seen: set[str] = set()
+    unique_blocks: list[str] = []
+    for block in blocks:
+        if block not in seen:
+            seen.add(block)
+            unique_blocks.append(block)
+
+    return _normalise_text_blocks(unique_blocks)
+
+
+def _extract_links(soup: BeautifulSoup) -> list[str]:
+    links: list[str] = []
+    for a in soup.find_all("a", href=True):
+        href = str(a.get("href", "")).strip()
+        if href:
+            links.append(href)
+    return links
 
 
 def _check_title_impersonation(title: str, domain: str) -> dict:
@@ -82,7 +167,6 @@ def _check_title_impersonation(title: str, domain: str) -> dict:
 
     parsed = urlparse(domain if "://" in domain else f"https://{domain}")
     domain_lower = parsed.netloc.lower().replace("www.", "") or domain.lower().replace("www.", "")
-
     title_lower = title.lower()
 
     for brand_keyword, canonical_fragment in _TITLE_BRAND_CHECKS:
@@ -116,36 +200,131 @@ def _detect_payment_or_donation_signals(html: str, links: Sequence[str], text: s
     ])
 
     hits: list[str] = []
-    for keyword in ("stripe", "donate", "donation", "paypal", "checkout", "payment", "give now", "contribute"):
+    keywords = (
+        "stripe",
+        "paypal",
+        "donate",
+        "donation",
+        "checkout",
+        "payment",
+        "give now",
+        "contribute",
+        "fundrais",
+        "gofundme",
+        "justgiving",
+        "send money",
+        "wire transfer",
+        "crypto donation",
+        "bitcoin donation",
+    )
+
+    for keyword in keywords:
         if keyword in combined:
             hits.append(keyword)
 
+    donation_detected = False
+    if any(k in combined for k in ("stripe", "paypal", "donate", "donation", "checkout", "payment")):
+        donation_detected = True
+    if "<form" in combined and any(k in combined for k in ("donate", "payment", "checkout", "paypal", "stripe")):
+        donation_detected = True
+
     deduped = sorted(set(hits))
     return {
-        "has_donation_signals": bool(deduped),
+        "has_donation_signals": donation_detected or bool(deduped),
         "signals": deduped,
     }
+
+
+def _detect_page_anomaly(title: str, text: str, contact_text: str) -> dict:
+    title_lower = (title or "").lower()
+    text_lower = (text or "").lower()
+    contact_lower = (contact_text or "").lower()
+
+    combined = " ".join([title_lower, text_lower[:4000], contact_lower[:1000]])
+
+    matched_404 = [p for p in _SOFT_404_PATTERNS if re.search(p, combined)]
+    matched_low_value = [p for p in _LOW_VALUE_PAGE_PATTERNS if re.search(p, combined)]
+
+    meaningful_len = len(re.sub(r"\s+", " ", text_lower).strip())
+
+    flags: list[str] = []
+    risk = 0
+    anomaly_type = None
+
+    if matched_404:
+        anomaly_type = "soft_404"
+        risk = 10
+        flags.append(
+            "Page content strongly resembles a 'page not found' or broken-page message"
+        )
+    elif matched_low_value and meaningful_len < 400:
+        anomaly_type = "low_value_page"
+        risk = 5
+        flags.append(
+            "Page content appears incomplete or low-value (for example 'coming soon' or temporarily unavailable)"
+        )
+    elif meaningful_len < 120 and not contact_text:
+        anomaly_type = "thin_page"
+        risk = 4
+        flags.append(
+            "Page has very little meaningful content and no clear contact information"
+        )
+
+    return {
+        "anomaly_type": anomaly_type,
+        "risk_contribution": risk,
+        "flags": flags,
+        "matched_soft_404_patterns": matched_404[:5],
+        "matched_low_value_patterns": matched_low_value[:5],
+    }
+
+
+def _extract_ml_reasoning(text: str) -> list[str]:
+    if not text:
+        return []
+
+    text_lower = text.lower()
+    reasons: list[str] = []
+
+    reasoning_groups = {
+        "urgency language": [
+            "urgent", "act now", "immediately", "before it's too late", "right now"
+        ],
+        "payment language": [
+            "donate now", "send money", "bank transfer", "wire transfer",
+            "crypto", "bitcoin", "wallet"
+        ],
+        "emotional pressure": [
+            "save lives", "children suffering", "victims", "families need you"
+        ],
+        "trust claims": [
+            "official donation", "verified charity", "trusted", "100% safe"
+        ],
+    }
+
+    for label, phrases in reasoning_groups.items():
+        for phrase in phrases:
+            if phrase in text_lower:
+                reasons.append(f"Detected {label}: '{phrase}'")
+                break
+
+    return reasons[:5]
 
 
 def _parse_html(html: str, base_url: str) -> dict:
     soup = BeautifulSoup(html, "html.parser")
     title = soup.title.string.strip() if soup.title and soup.title.string else ""
 
-    contact_parts: list[str] = []
-    for tag_name in ("footer", "header", "address"):
-        for tag in soup.find_all(tag_name):
-            tag_text = " ".join(tag.get_text().split())
-            if tag_text:
-                contact_parts.append(tag_text)
-    contact_text = " ".join(contact_parts)
+    links = _extract_links(soup)
+    contact_text = _extract_contact_sections(soup)
 
-    links: list[str] = [str(a.get("href", "")) for a in soup.find_all("a", href=True)]
-
-    for tag in soup(["script", "style", "nav", "footer", "header", "noscript"]):
+    for tag in soup(["nav", "footer", "header"]):
         tag.decompose()
 
-    text = " ".join(soup.get_text().split())
+    text = _extract_visible_text_with_boundaries(soup)
     payment_signals = _detect_payment_or_donation_signals(html, links, text)
+    page_anomaly = _detect_page_anomaly(title, text, contact_text)
+    ml_reasoning_hints = _extract_ml_reasoning(text)
 
     return {
         "title": title,
@@ -153,6 +332,8 @@ def _parse_html(html: str, base_url: str) -> dict:
         "contact_text": contact_text,
         "links": links,
         "payment_signals": payment_signals,
+        "page_anomaly": page_anomaly,
+        "ml_reasoning_hints": ml_reasoning_hints,
     }
 
 
@@ -209,6 +390,14 @@ def _scrape_basic(url: str, domain: str = "") -> dict:
                 "method": "basic",
                 "title_impersonation": title_check,
                 "payment_signals": result.get("payment_signals", {"has_donation_signals": False, "signals": []}),
+                "page_anomaly": result.get("page_anomaly", {
+                    "anomaly_type": None,
+                    "risk_contribution": 0,
+                    "flags": [],
+                    "matched_soft_404_patterns": [],
+                    "matched_low_value_patterns": [],
+                }),
+                "ml_reasoning_hints": result.get("ml_reasoning_hints", []),
             }
 
         error = result.get("error", "")
@@ -218,20 +407,10 @@ def _scrape_basic(url: str, domain: str = "") -> dict:
         if status == 403:
             logger.debug("Scraper: 403 on %s — not retrying (bot detection)", url)
             break
-
         if "ssl" in error.lower():
             break
-
         if isinstance(status, int) and 400 <= status < 500:
             break
-
-        logger.debug(
-            "Scraper: attempt %d/%d failed for %s: %s",
-            attempt + 1,
-            BASIC_MAX_RETRIES,
-            url,
-            error,
-        )
 
     return {
         "success": False,
@@ -243,6 +422,14 @@ def _scrape_basic(url: str, domain: str = "") -> dict:
         "method": "basic",
         "title_impersonation": {},
         "payment_signals": {"has_donation_signals": False, "signals": []},
+        "page_anomaly": {
+            "anomaly_type": None,
+            "risk_contribution": 0,
+            "flags": [],
+            "matched_soft_404_patterns": [],
+            "matched_low_value_patterns": [],
+        },
+        "ml_reasoning_hints": [],
     }
 
 
@@ -303,12 +490,20 @@ def _find_secondary_pages(internal_links: list[str], base_url: str) -> list[str]
     return selected
 
 
-def _merge_page_results(pages: list[dict]) -> tuple[str, str, list[str], dict]:
+def _merge_page_results(pages: list[dict]) -> tuple[str, str, list[str], dict, dict, list[str]]:
     all_text: list[str] = []
     all_contact: list[str] = []
     all_links: list[str] = []
     seen_links: set[str] = set()
     signal_hits: set[str] = set()
+
+    anomaly_risk = 0
+    anomaly_flags: list[str] = []
+    anomaly_type = None
+    soft_404_hits: list[str] = []
+    low_value_hits: list[str] = []
+
+    reasoning_hints: list[str] = []
 
     for page in pages:
         if page.get("text"):
@@ -325,14 +520,48 @@ def _merge_page_results(pages: list[dict]) -> tuple[str, str, list[str], dict]:
             for item in payment_signals.get("signals", []):
                 signal_hits.add(str(item))
 
+        anomaly = page.get("page_anomaly", {})
+        if isinstance(anomaly, dict):
+            risk = int(anomaly.get("risk_contribution", 0) or 0)
+            if risk > anomaly_risk:
+                anomaly_risk = risk
+                anomaly_type = anomaly.get("anomaly_type")
+            anomaly_flags.extend(anomaly.get("flags", []))
+            soft_404_hits.extend(anomaly.get("matched_soft_404_patterns", []))
+            low_value_hits.extend(anomaly.get("matched_low_value_patterns", []))
+
+        reasoning_hints.extend(page.get("ml_reasoning_hints", []))
+
+    seen_flags: set[str] = set()
+    deduped_flags: list[str] = []
+    for flag in anomaly_flags:
+        if flag not in seen_flags:
+            seen_flags.add(flag)
+            deduped_flags.append(flag)
+
+    seen_reasons: set[str] = set()
+    deduped_reasons: list[str] = []
+    for reason in reasoning_hints:
+        if reason not in seen_reasons:
+            seen_reasons.add(reason)
+            deduped_reasons.append(reason)
+
     return (
-        " ".join(all_text),
-        " ".join(all_contact),
+        _normalise_text_blocks(all_text),
+        _normalise_text_blocks(all_contact),
         all_links,
         {
             "has_donation_signals": bool(signal_hits),
             "signals": sorted(signal_hits),
         },
+        {
+            "anomaly_type": anomaly_type,
+            "risk_contribution": anomaly_risk,
+            "flags": deduped_flags,
+            "matched_soft_404_patterns": sorted(set(soft_404_hits))[:5],
+            "matched_low_value_patterns": sorted(set(low_value_hits))[:5],
+        },
+        deduped_reasons[:5],
     )
 
 
@@ -365,6 +594,14 @@ def _scrape_with_js(url: str, domain: str = "") -> dict:
             "method": "js_rendered",
             "title_impersonation": _check_title_impersonation(parsed["title"], domain),
             "payment_signals": parsed.get("payment_signals", {"has_donation_signals": False, "signals": []}),
+            "page_anomaly": parsed.get("page_anomaly", {
+                "anomaly_type": None,
+                "risk_contribution": 0,
+                "flags": [],
+                "matched_soft_404_patterns": [],
+                "matched_low_value_patterns": [],
+            }),
+            "ml_reasoning_hints": parsed.get("ml_reasoning_hints", []),
             "js_available": True,
         }
 
@@ -380,6 +617,14 @@ def _scrape_with_js(url: str, domain: str = "") -> dict:
             "method": "js_rendered",
             "title_impersonation": {},
             "payment_signals": {"has_donation_signals": False, "signals": []},
+            "page_anomaly": {
+                "anomaly_type": None,
+                "risk_contribution": 0,
+                "flags": [],
+                "matched_soft_404_patterns": [],
+                "matched_low_value_patterns": [],
+            },
+            "ml_reasoning_hints": [],
             "js_available": False,
         }
     except Exception as exc:
@@ -394,6 +639,14 @@ def _scrape_with_js(url: str, domain: str = "") -> dict:
             "method": "js_rendered",
             "title_impersonation": {},
             "payment_signals": {"has_donation_signals": False, "signals": []},
+            "page_anomaly": {
+                "anomaly_type": None,
+                "risk_contribution": 0,
+                "flags": [],
+                "matched_soft_404_patterns": [],
+                "matched_low_value_patterns": [],
+            },
+            "ml_reasoning_hints": [],
             "js_available": True,
         }
 
@@ -439,6 +692,14 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
             "method": "both_failed",
             "title_impersonation": {},
             "payment_signals": {"has_donation_signals": False, "signals": []},
+            "page_anomaly": {
+                "anomaly_type": None,
+                "risk_contribution": 0,
+                "flags": [],
+                "matched_soft_404_patterns": [],
+                "matched_low_value_patterns": [],
+            },
+            "ml_reasoning_hints": [],
             "pages_scraped": 0,
         }
 
@@ -482,16 +743,17 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
                     logger.debug("Secondary page exception for %s: %s", sec_url, exc)
 
     all_pages = [homepage] + secondary_results
-    combined_text, combined_contact, all_links, combined_payment_signals = _merge_page_results(all_pages)
+    combined_text, combined_contact, all_links, combined_payment_signals, combined_page_anomaly, combined_ml_reasoning_hints = _merge_page_results(all_pages)
     pages_scraped = sum(1 for p in all_pages if p.get("success"))
 
     logger.debug(
-        "Multi-page scrape complete for %s: %d/%d pages, text=%d, contact=%d",
+        "Multi-page scrape complete for %s: %d/%d pages, text=%d, contact=%d anomaly=%s",
         url,
         pages_scraped,
         1 + len(secondary_urls),
         len(combined_text),
         len(combined_contact),
+        combined_page_anomaly.get("anomaly_type"),
     )
 
     return {
@@ -504,5 +766,7 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
         "method": homepage.get("method", "basic"),
         "title_impersonation": homepage.get("title_impersonation", {}),
         "payment_signals": combined_payment_signals,
+        "page_anomaly": combined_page_anomaly,
+        "ml_reasoning_hints": combined_ml_reasoning_hints,
         "pages_scraped": pages_scraped,
     }

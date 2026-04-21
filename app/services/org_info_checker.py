@@ -2,8 +2,11 @@ import re
 import requests
 
 from app.utils.logger import get_logger
+from app.services.config_loader import get_transparency_terms
 
 logger = get_logger(__name__)
+
+TRANSPARENCY_TERMS_WEAK = get_transparency_terms()
 
 CHARITY_NUMBER_PATTERNS = [
     r'\bcharity\s*(no\.?|number|reg\.?|registration)?\s*:?\s*\d{6,8}\b',
@@ -21,8 +24,6 @@ _UK_CHARITY_NUMBER_RE = re.compile(
     r'(\d{6,8})\b',
     re.IGNORECASE,
 )
-
-_EIN_RE = re.compile(r'\bein\s*:?\s*\d{2}-\d{7}\b', re.IGNORECASE)
 
 EMAIL_PATTERN = r'\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b'
 
@@ -52,13 +53,6 @@ SOCIAL_PATTERNS = [
     (r'instagram\.com/', 'instagram'),
     (r'linkedin\.com/', 'linkedin'),
     (r'youtube\.com/', 'youtube'),
-]
-
-TRANSPARENCY_TERMS_WEAK = [
-    'annual report', 'financial statements', 'audited accounts',
-    'independent auditor', 'safeguarding policy', 'complaints procedure',
-    'gift aid', 'fundraising regulator', 'board of directors', 'trustees',
-    'tax exempt', 'charity registration', 'registered charity',
 ]
 
 UK_CHARITY_API = "https://api.charitycommission.gov.uk/register/api/charitydetails/{}"
@@ -116,7 +110,6 @@ def _is_uk_charity_number(raw_number: str) -> bool:
         return False
     if re.search(r'\d+-\d+', raw_number):
         return False
-
     return bool(_UK_CHARITY_NUMBER_RE.search(raw_number))
 
 
@@ -180,49 +173,39 @@ def _email_domain_matches(email_domain: str, charity_domain: str) -> bool:
     return False
 
 
-def _is_clean_email(email: str) -> bool:
-    email = email.strip()
-    if not email:
-        return False
+def _extract_emails_from_text(text: str) -> list[str]:
+    """
+    Use boundary-aware extraction from text that preserves line breaks.
+    This fixes the process, not just the output.
+    """
+    if not text:
+        return []
 
-    lowered = email.lower()
-
-    if lowered.startswith(("filler@", "example@", "test@", "sample@", "demo@")):
-        return False
-
-    if any(skip in lowered for skip in ["noreply", "no-reply", "donotreply", "pixel", "cdn"]):
-        return False
-
-    if not re.fullmatch(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", email):
-        return False
-
-    local, domain = email.rsplit("@", 1)
-
-    if ".." in email or domain.startswith(".") or domain.endswith("."):
-        return False
-
-    for part in domain.split("."):
-        if len(part) > 24:
-            return False
-
-    if re.search(r"(home|about|contact|menu|donate|login|signup|register)$", domain, re.IGNORECASE):
-        return False
-
-    return True
-
-
-def _normalise_and_filter_emails(emails: list[str]) -> list[str]:
-    seen: set[str] = set()
+    candidates = re.findall(EMAIL_PATTERN, text)
     cleaned: list[str] = []
+    seen: set[str] = set()
 
-    for email in emails:
+    for email in candidates:
         candidate = email.strip().lower()
-        if not _is_clean_email(candidate):
+
+        if candidate.startswith(("filler@", "example@", "test@", "sample@", "demo@")):
             continue
-        if candidate in seen:
+
+        if any(skip in candidate for skip in ["noreply", "no-reply", "donotreply", "pixel", "cdn"]):
             continue
-        seen.add(candidate)
-        cleaned.append(candidate)
+
+        if ".." in candidate:
+            continue
+
+        if "home" in candidate or "about" in candidate or "contact" in candidate:
+            continue
+
+        if not re.fullmatch(r"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}", candidate):
+            continue
+
+        if candidate not in seen:
+            seen.add(candidate)
+            cleaned.append(candidate)
 
     return cleaned
 
@@ -318,9 +301,9 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
 
     text_lower = text.lower()
     flags: list[str] = []
-    text_legitimacy_score: int = 0
-    registry_risk: int = 0
-    registry_bonus: int = 0
+    text_legitimacy_score = 0
+    registry_risk = 0
+    registry_bonus = 0
 
     charity_numbers: list[str] = []
     for pattern in CHARITY_NUMBER_PATTERNS:
@@ -341,11 +324,6 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
                 flags.append(uk["flag"])
             registry_bonus = uk.get("legitimacy_bonus", 0)
             registry_risk = uk.get("risk_contribution", 0)
-        else:
-            logger.debug(
-                "org_info: charity number '%s' is not UK format — skipping UK API check",
-                first_number,
-            )
 
     phones: list[str] = []
     for p in PHONE_PATTERNS:
@@ -357,19 +335,12 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
             f"{'A phone number' if count == 1 else str(count) + ' phone numbers'} found on this page"
         )
 
-    raw_emails = re.findall(EMAIL_PATTERN, text)
-    contact_emails = _normalise_and_filter_emails(raw_emails)
-
+    contact_emails = _extract_emails_from_text(text)
     if contact_emails:
         text_legitimacy_score += 2
         count = len(contact_emails)
         flags.append(
             f"{'An email address' if count == 1 else str(count) + ' email addresses'} found on this page"
-        )
-    elif raw_emails:
-        logger.debug(
-            "org_info: discarded %d malformed or non-contact email candidates",
-            len(raw_emails),
         )
 
     has_address = _has_structured_address(text)
@@ -409,7 +380,6 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
 
     if impersonation_flag:
         risk_contribution = IMPERSONATION_PENALTY
-
     elif text_legitimacy_score == 0:
         risk_contribution = NO_INFO_PENALTY
         flags.append(
@@ -417,7 +387,9 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
             "information could be found on this page — legitimate charities always "
             "provide at least a contact email or phone number"
         )
-
+    elif text_legitimacy_score <= 2:
+        risk_contribution = 3
+        flags.append("Donation/context should be judged cautiously because only limited legitimacy evidence was found")
     elif firestore_bonus > 0:
         if text_legitimacy_score >= (FIRESTORE_SCORE_HIGH + firestore_bonus):
             risk_contribution = FIRESTORE_BONUS_HIGH
@@ -425,7 +397,6 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
             risk_contribution = FIRESTORE_BONUS_MED
         if registry_bonus > 0:
             risk_contribution -= 3
-
     else:
         risk_contribution = 0
 
@@ -436,7 +407,7 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
 
     logger.debug(
         "org_info: text_legitimacy=%d risk=%d firestore_confirmed=%s "
-        "impersonation=%s matched=%s weak_terms=%d registry_risk=%d emails=%d(raw=%d)",
+        "impersonation=%s matched=%s weak_terms=%d registry_risk=%d emails=%d",
         text_legitimacy_score,
         risk_contribution,
         bool(firestore_bonus),
@@ -445,7 +416,6 @@ def check_org_info(text: str, scanned_domain: str = "") -> dict:
         len(weak_found),
         registry_risk,
         len(contact_emails),
-        len(raw_emails),
     )
 
     return {

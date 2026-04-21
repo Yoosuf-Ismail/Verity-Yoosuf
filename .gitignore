@@ -7,3 +7,7 @@ __pycache__/
 firebase-adminsdk*.json
 crf-detection-system-76eaf-firebase-adminsdk.json
 final_roberta_scam_model/
+**/final_roberta_scam_model/
+*.safetensors
+*.bin
+*.pt

@@ -1,0 +1,57 @@
+{
+  "platforms": [
+    "wixsite.com",
+    "wixstudio.com",
+    "wix.com",
+    "squarespace.com",
+    "webflow.io",
+    "webflow.com",
+    "wordpress.com",
+    "blogger.com",
+    "blogspot.com",
+    "weebly.com",
+    "godaddysites.com",
+    "sites.google.com",
+    "github.io",
+    "netlify.app",
+    "vercel.app",
+    "carrd.co",
+    "strikingly.com",
+    "jimdo.com",
+    "pages.dev"
+  ],
+  "low_suspicion_platforms": [
+    "github.io",
+    "netlify.app",
+    "vercel.app",
+    "pages.dev"
+  ],
+  "high_risk_keywords": [
+    "donate",
+    "donation",
+    "relief",
+    "aid",
+    "fund",
+    "charity",
+    "support",
+    "emergency",
+    "appeal",
+    "help",
+    "rescue",
+    "victims",
+    "gaza",
+    "ukraine",
+    "palestine",
+    "earthquake",
+    "flood"
+  ],
+  "medium_risk_keywords": [
+    "official",
+    "global",
+    "international",
+    "community",
+    "project",
+    "mission",
+    "campaign"
+  ]
+}

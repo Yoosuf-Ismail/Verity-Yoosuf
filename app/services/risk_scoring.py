@@ -51,6 +51,7 @@ def _default_weights() -> dict:
             "crisis": 20,
             "title": 20,
             "ml": 20,
+            "page_anomaly": 10,
         },
         "cross_module": {
             "ssl_dampening_domain_age_days": 365,
@@ -65,7 +66,6 @@ def _default_weights() -> dict:
 def reload_weights() -> None:
     global _weights
     _weights = {}
-    logger.info("Scoring weights cache cleared — will reload on next scan")
 
 
 def get_thresholds() -> tuple[int, int, int, int]:
@@ -109,9 +109,9 @@ def _apply_similarity_second_signal_guard(
     if _safe_get(domain, "risk_contribution", 0) >= 15:
         other_red_flags += 1
 
-    if other_red_flags == 0 and similarity_score > 2:
-        return 2, (
-            f"Similarity score reduced ({similarity_score}→2 pts): "
+    if other_red_flags == 0 and similarity_score > 5:
+        return 5, (
+            f"Similarity score reduced ({similarity_score}→5 pts): "
             f"{round(sim_percent)}% fuzzy match with no corroborating signals"
         )
 
@@ -130,10 +130,12 @@ def _apply_compound_risk_penalties(
     scan_complete: bool,
 ) -> tuple[int, list[str]]:
     penalties: list[str] = []
-    extra: int = 0
+    extra = 0
 
     rdap_failed = module_results.get("domain", {}).get("whois_source") == "RDAP_FAILED"
-    no_org_info = module_results.get("org_info", {}).get("legitimacy_score", 0) == 0
+    legitimacy_score = module_results.get("org_info", {}).get("legitimacy_score", 0)
+    no_org_info = legitimacy_score == 0
+    weak_org_info = legitimacy_score <= 2
     crisis_match = bool(module_results.get("crisis", {}).get("matched_crisis_id"))
     url_risk = module_scores.get("url", 0)
     scrape_failed = module_results.get("scraper_failed", False)
@@ -144,6 +146,9 @@ def _apply_compound_risk_penalties(
     payment_signals = module_results.get("payment_signals", {})
     donation_page = _has_donation_signals(payment_signals)
     is_verified_charity = bool(module_results.get("is_verified_charity", False))
+    page_anomaly = module_results.get("page_anomaly", {})
+    page_anomaly_type = page_anomaly.get("anomaly_type")
+    page_anomaly_risk = int(page_anomaly.get("risk_contribution", 0) or 0)
 
     if rdap_failed and no_org_info:
         extra += 12
@@ -173,6 +178,12 @@ def _apply_compound_risk_penalties(
             f"an active crisis — opportunistic registration is a fraud indicator"
         )
 
+    if donation_page and weak_org_info and not is_verified_charity:
+        extra += 8
+        penalties.append(
+            "Caution: this page appears to request donations or payments, but only weak organisational evidence was found"
+        )
+
     if donation_page and no_org_info and not is_verified_charity:
         extra += 12
         penalties.append(
@@ -187,11 +198,23 @@ def _apply_compound_risk_penalties(
             f"and a certificate issued only {ssl_age} days ago"
         )
 
+    if donation_page and page_anomaly_type == "soft_404":
+        extra += 6
+        penalties.append(
+            "Compounding risk: page requests donations or appears donation-related, but the content resembles a broken or missing page"
+        )
+
+    if page_anomaly_risk > 0 and no_org_info:
+        extra += 4
+        penalties.append(
+            "Compounding risk: abnormal or broken page content combined with missing organisational details"
+        )
+
     if not scan_complete and scrape_failed:
-        extra += 5
+        extra += 10
         penalties.append(
             "Incomplete scan adjustment: content-based checks were unavailable, so the score "
-            "is raised slightly to reflect uncertainty"
+            "is raised to reflect uncertainty"
         )
 
     return extra, penalties
@@ -205,9 +228,6 @@ def _apply_cross_module_adjustments(
     ssl_score: int,
     urgency_score: int,
 ) -> tuple[int, list[str]]:
-    """
-    Reduces scores for demonstrably legitimate sites.
-    """
     w = _load_weights().get("cross_module", {})
     ssl_dampening_threshold = w.get("ssl_dampening_domain_age_days", 365)
     established_age_thresh = w.get("established_site_domain_age_days", 1095)
@@ -240,23 +260,17 @@ def _apply_cross_module_adjustments(
 
     org = org_info or {}
     is_impersonation = org.get("impersonation_flag", False)
-    legitimacy_score = org.get("legitimacy_score", 0)
-    w_org = _load_weights().get("org_info", {})
-    high_threshold = w_org.get("legitimacy_threshold_high", 9)
-    age_bonus_applied = False
 
     if not is_impersonation and domain_age is not None and domain_clean:
         if raw_score >= 10:
             if domain_age >= very_established_age_thresh:
                 raw_score += very_established_bonus
-                age_bonus_applied = True
                 adjustments.append(
                     f"Score reduced by {abs(very_established_bonus)} pts — "
                     f"domain is {domain_age // 365} years old with clean registration history"
                 )
             elif domain_age >= established_age_thresh:
                 raw_score += established_bonus
-                age_bonus_applied = True
                 adjustments.append(
                     f"Score reduced by {abs(established_bonus)} pts — "
                     f"domain is {domain_age // 365} years old with clean registration history"
@@ -279,18 +293,6 @@ def _apply_cross_module_adjustments(
                 f"(domain age: {domain_age // 365} years)."
             )
 
-    if (
-        not is_impersonation
-        and not age_bonus_applied
-        and domain_age is not None
-        and domain_age >= 365
-        and legitimacy_score >= high_threshold
-    ):
-        raw_score -= 3
-        adjustments.append(
-            "Additional -3 pts — Firestore-confirmed charity with strong transparency signals"
-        )
-
     return max(0, raw_score), adjustments
 
 
@@ -301,9 +303,6 @@ def calculate_confidence(
     is_verified_charity: object,
     scan_complete: bool,
 ) -> str:
-    """
-    Confidence reflects certainty in the assessment, NOT safety.
-    """
     scraper_ok = module_statuses.get("scraper", {}).get("status") == "ok"
     domain_ok = module_statuses.get("domain", {}).get("status") == "ok"
     blacklist_ok = module_statuses.get("blacklist", {}).get("status") == "ok"
@@ -339,10 +338,6 @@ def calculate_confidence(
 
 
 def _score_ml(ml: dict | None) -> int:
-    """
-    Converts the RoBERTa ML result into a risk score contribution.
-    Supports canonical and legacy labels.
-    """
     if not ml or not isinstance(ml, dict):
         return 0
     if ml.get("status") in ("failed", "skipped"):
@@ -405,14 +400,12 @@ def calculate_risk_score(
     crisis: dict | None = None,
     title: dict | None = None,
     ml: dict | None = None,
+    page_anomaly: dict | None = None,
     scan_complete: bool = True,
     scraper_failed: bool = False,
     payment_signals: dict | None = None,
     is_verified_charity: bool = False,
 ) -> dict:
-    """
-    Single source of truth for the overall risk score.
-    """
     threshold_high, threshold_suspicious, threshold_low, _ = get_thresholds()
 
     def _contrib(d: dict | None) -> int:
@@ -433,6 +426,7 @@ def calculate_risk_score(
     blacklist_score = _contrib(blacklist)
     org_info_score = _contrib(org_info)
     crisis_score = _contrib(crisis)
+    page_anomaly_score = _contrib(page_anomaly)
 
     title_score = 0
     title_flags: list[str] = []
@@ -471,6 +465,7 @@ def calculate_risk_score(
         + crisis_score
         + title_score
         + ml_score
+        + page_anomaly_score
     )
 
     module_results_for_compound = {
@@ -482,6 +477,7 @@ def calculate_risk_score(
         "scraper_failed": scraper_failed,
         "payment_signals": payment_signals or {},
         "is_verified_charity": is_verified_charity,
+        "page_anomaly": page_anomaly or {},
     }
     compound_extra, compound_notes = _apply_compound_risk_penalties(
         {"url": url_score, "domain": domain_score, "crisis": crisis_score},
@@ -507,33 +503,11 @@ def calculate_risk_score(
 
     is_confirmed_phishing = _safe_get(blacklist, "is_blacklisted", False)
     if is_confirmed_phishing and final_score < threshold_high:
-        logger.info("Confirmed phishing override: %d → %d", final_score, threshold_high)
         all_notes.append(
             f"Score raised to {threshold_high} — this URL is confirmed phishing "
             f"(flagged by security databases)"
         )
         final_score = threshold_high
-
-    logger.debug(
-        "Risk score — ssl:%d domain:%d crypto:%d urgency:%d url:%d "
-        "blacklist:%d org_info:%d similarity:%d(raw:%d) crisis:%d "
-        "title:%d ml:%d compound:+%d → raw:%d → final:%d",
-        ssl_score,
-        domain_score,
-        crypto_score,
-        urgency_score,
-        url_score,
-        blacklist_score,
-        org_info_score,
-        similarity_score,
-        int(raw_similarity_score),
-        crisis_score,
-        title_score,
-        ml_score,
-        compound_extra,
-        raw_score,
-        final_score,
-    )
 
     if final_score >= threshold_high:
         verdict = "HIGH_RISK"
@@ -545,7 +519,7 @@ def calculate_risk_score(
         verdict = "VERY_LOW_RISK"
 
     all_flags: list[str] = []
-    for module in (ssl, domain, crypto, urgency, url, blacklist, org_info, crisis):
+    for module in (ssl, domain, crypto, urgency, url, blacklist, org_info, crisis, page_anomaly):
         if isinstance(module, dict):
             flags = module.get("flags", [])
             if isinstance(flags, list):
@@ -555,6 +529,9 @@ def calculate_risk_score(
         if isinstance(sim_flags, list):
             all_flags.extend(sim_flags)
     all_flags.extend(title_flags)
+
+    if isinstance(ml, dict) and str(ml.get("label", "")).lower() == "unknown":
+        all_flags.append("Content analysis unavailable — result may be incomplete")
 
     verdict_messages = {
         "HIGH_RISK": "This website shows strong evidence of fraud. Do not donate.",
@@ -581,6 +558,7 @@ def calculate_risk_score(
             "crisis": crisis_score,
             "title": title_score,
             "ml": ml_score,
+            "page_anomaly": page_anomaly_score,
         },
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
