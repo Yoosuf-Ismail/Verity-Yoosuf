@@ -337,7 +337,14 @@ def calculate_confidence(
     return "medium"
 
 
-def _score_ml(ml: dict | None) -> int:
+def _score_ml(
+    ml: dict | None,
+    blacklist: dict | None = None,
+    crypto: dict | None = None,
+    similarity: dict | None = None,
+    title: dict | None = None,
+    is_verified_charity: bool = False,
+) -> int:
     if not ml or not isinstance(ml, dict):
         return 0
     if ml.get("status") in ("failed", "skipped"):
@@ -346,24 +353,10 @@ def _score_ml(ml: dict | None) -> int:
     label = str(ml.get("label_normalised") or ml.get("label") or "").strip().lower()
 
     positive_labels = {
-        "scam",
-        "fraud",
-        "phishing",
-        "fake",
-        "suspicious",
-        "malicious",
-        "label_1",
+        "scam", "fraud", "phishing", "fake", "suspicious", "malicious", "label_1"
     }
     negative_labels = {
-        "legit",
-        "safe",
-        "benign",
-        "genuine",
-        "real",
-        "normal",
-        "ham",
-        "label_0",
-        "unknown",
+        "legit", "safe", "benign", "genuine", "real", "normal", "ham", "label_0", "unknown"
     }
 
     if label in negative_labels:
@@ -376,15 +369,40 @@ def _score_ml(ml: dict | None) -> int:
     except (ValueError, TypeError):
         confidence = 0.0
 
-    caps = _load_weights().get("module_caps", {})
-    ml_cap = int(caps.get("ml", 20))
+    # IMPORTANT FIX:
+    # ML cannot be a strong standalone signal on charity sites.
+    corroborating_signals = 0
+
+    if isinstance(blacklist, dict) and blacklist.get("is_blacklisted"):
+        corroborating_signals += 1
+
+    if isinstance(crypto, dict) and int(crypto.get("risk_contribution", 0) or 0) > 0:
+        corroborating_signals += 1
+
+    if isinstance(similarity, dict) and int(similarity.get("risk_contribution", 0) or 0) >= 20:
+        corroborating_signals += 1
+
+    if isinstance(title, dict) and int(title.get("risk_contribution", 0) or 0) >= 15:
+        corroborating_signals += 1
+
+    if is_verified_charity:
+        return 0
+
+    if corroborating_signals == 0:
+        return 0
+    if corroborating_signals == 1:
+        if confidence >= 0.90:
+            return 4
+        if confidence >= 0.75:
+            return 2
+        return 0
 
     if confidence >= 0.90:
-        return min(ml_cap, 20)
+        return 8
     if confidence >= 0.75:
-        return min(ml_cap, 12)
+        return 5
     if confidence >= 0.60:
-        return min(ml_cap, 6)
+        return 3
     return 0
 
 
@@ -435,7 +453,14 @@ def calculate_risk_score(
         title_score = min(title_cap, int(title.get("risk_contribution", 0)))
         title_flags = title.get("flags", [])
 
-    ml_score = _score_ml(ml)
+    ml_score = _score_ml(
+    ml,
+    blacklist=blacklist,
+    crypto=crypto,
+    similarity=similarity,
+    title=title,
+    is_verified_charity=is_verified_charity,
+)
 
     raw_similarity_score = _safe_get(similarity, "risk_contribution", 0)
     sim_percent = _safe_get(similarity, "similarity_percent", 0.0)

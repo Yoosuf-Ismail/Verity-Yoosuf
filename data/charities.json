@@ -729,5 +729,25 @@
     "is_primary": true,
     "verified_by": "IRS USA - verify at apps.irs.gov/app/eos",
     "description": "US branch of MSF providing independent emergency medical care to people affected by conflict natural disasters and epidemics worldwide"
-  }
+  },
+  {
+  "charity_id": "ch-061",
+  "name": "American Red Cross",
+  "domain": "redcross.org",
+  "registration_number": null,
+  "email": "support@redcross.org",
+  "website": "https://www.redcross.org",
+  "country_id": "us",
+  "region": "North America",
+  "verified": true,
+  "crisis_types": [
+    "natural disaster",
+    "conflict",
+    "health emergency"
+  ],
+  "parent_charity_id": null,
+  "is_primary": true,
+  "verified_by": "US charity / manual verification",
+  "description": "US humanitarian organisation providing disaster relief, emergency assistance, blood services, and support to communities affected by crises"
+}
 ]

@@ -3,10 +3,14 @@
 
 import threading
 import time
+from pathlib import Path
 
+from dotenv import load_dotenv
 from flask import Flask
 from flask_cors import CORS
 
+# Load .env from the project root automatically
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 def _schedule_daily_backup(app: Flask) -> None:
     """
     Starts a named background thread that runs a Firestore backup every 24 hours.

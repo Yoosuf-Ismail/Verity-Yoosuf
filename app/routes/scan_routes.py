@@ -151,6 +151,78 @@ def _build_verdict_message(base_message: str, scan_status: str, warning_codes: l
     return base_message
 
 
+def _build_domain_summary(domain: str, domain_result: dict) -> str:
+    if not isinstance(domain_result, dict):
+        return f"Domain: {domain}"
+
+    registered_date = domain_result.get("registered_date")
+    domain_age_days = domain_result.get("domain_age_days")
+    registrar = domain_result.get("registrar", "Unknown")
+    expiry_date = domain_result.get("expiry_date")
+    whois_source = domain_result.get("whois_source", "Unknown")
+
+    parts = [f"Domain: {domain}"]
+
+    if registered_date:
+        parts.append(f"registered on {registered_date}")
+
+    if isinstance(domain_age_days, int):
+        years = domain_age_days // 365
+        if years >= 1:
+            parts.append(f"about {years} year(s) old")
+        else:
+            parts.append(f"{domain_age_days} days old")
+
+    parts.append(f"registrar: {registrar}")
+
+    if expiry_date:
+        parts.append(f"expires: {expiry_date}")
+
+    parts.append(f"source: {whois_source}")
+
+    return " | ".join(parts)
+
+
+def _get_domain_age_years(domain_result: dict) -> int | None:
+    if not isinstance(domain_result, dict):
+        return None
+
+    domain_age_days = domain_result.get("domain_age_days")
+    if isinstance(domain_age_days, int) and domain_age_days >= 0:
+        return domain_age_days // 365
+
+    return None
+
+
+def _build_domain_details(domain: str, domain_result: dict) -> dict:
+    if not isinstance(domain_result, dict):
+        return {
+            "domain_name": domain,
+            "registered_date": None,
+            "domain_age_days": None,
+            "domain_age_years": None,
+            "registrar": None,
+            "expiry_date": None,
+            "days_until_expiry": None,
+            "whois_source": None,
+            "domain_summary": f"Domain: {domain}",
+        }
+
+    domain_age_years = _get_domain_age_years(domain_result)
+
+    return {
+        "domain_name": domain,
+        "registered_date": domain_result.get("registered_date"),
+        "domain_age_days": domain_result.get("domain_age_days"),
+        "domain_age_years": domain_age_years,
+        "registrar": domain_result.get("registrar"),
+        "expiry_date": domain_result.get("expiry_date"),
+        "days_until_expiry": domain_result.get("days_until_expiry"),
+        "whois_source": domain_result.get("whois_source"),
+        "domain_summary": _build_domain_summary(domain, domain_result),
+    }
+
+
 @scan_bp.route("/scan", methods=["POST"])
 @rate_limit(limit=60, window=3600)
 def scan_url():
@@ -185,7 +257,6 @@ def scan_url():
                     "links": [],
                     "error": "Scrape failed",
                     "title_impersonation": {},
-                    "payment_signals": {"has_donation_signals": False, "signals": []},
                     "page_anomaly": {
                         "anomaly_type": None,
                         "risk_contribution": 0,
@@ -221,11 +292,20 @@ def scan_url():
     })
     ml_reasoning_hints = scrape_result.get("ml_reasoning_hints", [])
 
+    verified_charity = safe_run(check_if_verified_charity, clean_domain, default=None)
+
     if scrape_ok:
         with ThreadPoolExecutor(max_workers=4) as executor:
             f_org = executor.submit(lambda: safe_run(check_org_info, page_text, clean_domain, default=_default))
             f_crypto = executor.submit(lambda: safe_run(check_crypto_wallets, page_text, default=_default))
-            f_urgency = executor.submit(lambda: safe_run(analyze_urgency, page_text, default=_default))
+            f_urgency = executor.submit(
+                lambda: safe_run(
+                    analyze_urgency,
+                    page_text,
+                    suppress_urgency=bool(verified_charity),
+                    default=_default,
+                )
+            )
 
             ml_predict = (
                 roberta_service.roberta_detector.predict
@@ -264,12 +344,9 @@ def scan_url():
         default=_default,
     )
 
-    verified_charity = safe_run(check_if_verified_charity, clean_domain, default=None)
-
     module_statuses["scraper"] = (
         _module_ok({
             "pages_scraped": scrape_result.get("pages_scraped", 0),
-            "payment_signals": scrape_result.get("payment_signals", {"has_donation_signals": False, "signals": []}),
             "page_anomaly": page_anomaly_result,
         })
         if scrape_ok
@@ -303,7 +380,6 @@ def scan_url():
         page_anomaly=page_anomaly_result,
         scan_complete=scan_complete,
         scraper_failed=not scrape_ok,
-        payment_signals=scrape_result.get("payment_signals", {"has_donation_signals": False, "signals": []}),
         is_verified_charity=bool(verified_charity),
     )
 
@@ -361,8 +437,8 @@ def scan_url():
             "ai_prediction": ml_result,
             "pages_scraped": scrape_result.get("pages_scraped", 0),
             "page_title": scrape_result.get("title", ""),
-            "payment_signals": scrape_result.get("payment_signals", {"has_donation_signals": False, "signals": []}),
             "page_anomaly": page_anomaly_result,
+            "domain_info": _build_domain_details(domain, domain_result),
         },
     }
 

@@ -1,6 +1,5 @@
 import os
 import re
-from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urljoin, urlparse
 
@@ -192,49 +191,6 @@ def _check_title_impersonation(title: str, domain: str) -> dict:
     return {}
 
 
-def _detect_payment_or_donation_signals(html: str, links: Sequence[str], text: str) -> dict:
-    combined = " ".join([
-        html.lower() if html else "",
-        text.lower() if text else "",
-        " ".join(str(link).lower() for link in links),
-    ])
-
-    hits: list[str] = []
-    keywords = (
-        "stripe",
-        "paypal",
-        "donate",
-        "donation",
-        "checkout",
-        "payment",
-        "give now",
-        "contribute",
-        "fundrais",
-        "gofundme",
-        "justgiving",
-        "send money",
-        "wire transfer",
-        "crypto donation",
-        "bitcoin donation",
-    )
-
-    for keyword in keywords:
-        if keyword in combined:
-            hits.append(keyword)
-
-    donation_detected = False
-    if any(k in combined for k in ("stripe", "paypal", "donate", "donation", "checkout", "payment")):
-        donation_detected = True
-    if "<form" in combined and any(k in combined for k in ("donate", "payment", "checkout", "paypal", "stripe")):
-        donation_detected = True
-
-    deduped = sorted(set(hits))
-    return {
-        "has_donation_signals": donation_detected or bool(deduped),
-        "signals": deduped,
-    }
-
-
 def _detect_page_anomaly(title: str, text: str, contact_text: str) -> dict:
     title_lower = (title or "").lower()
     text_lower = (text or "").lower()
@@ -322,7 +278,6 @@ def _parse_html(html: str, base_url: str) -> dict:
         tag.decompose()
 
     text = _extract_visible_text_with_boundaries(soup)
-    payment_signals = _detect_payment_or_donation_signals(html, links, text)
     page_anomaly = _detect_page_anomaly(title, text, contact_text)
     ml_reasoning_hints = _extract_ml_reasoning(text)
 
@@ -331,7 +286,6 @@ def _parse_html(html: str, base_url: str) -> dict:
         "text": text,
         "contact_text": contact_text,
         "links": links,
-        "payment_signals": payment_signals,
         "page_anomaly": page_anomaly,
         "ml_reasoning_hints": ml_reasoning_hints,
     }
@@ -389,7 +343,6 @@ def _scrape_basic(url: str, domain: str = "") -> dict:
                 "error": None,
                 "method": "basic",
                 "title_impersonation": title_check,
-                "payment_signals": result.get("payment_signals", {"has_donation_signals": False, "signals": []}),
                 "page_anomaly": result.get("page_anomaly", {
                     "anomaly_type": None,
                     "risk_contribution": 0,
@@ -421,7 +374,6 @@ def _scrape_basic(url: str, domain: str = "") -> dict:
         "error": last_error,
         "method": "basic",
         "title_impersonation": {},
-        "payment_signals": {"has_donation_signals": False, "signals": []},
         "page_anomaly": {
             "anomaly_type": None,
             "risk_contribution": 0,
@@ -490,12 +442,11 @@ def _find_secondary_pages(internal_links: list[str], base_url: str) -> list[str]
     return selected
 
 
-def _merge_page_results(pages: list[dict]) -> tuple[str, str, list[str], dict, dict, list[str]]:
+def _merge_page_results(pages: list[dict]) -> tuple[str, str, list[str], dict, list[str]]:
     all_text: list[str] = []
     all_contact: list[str] = []
     all_links: list[str] = []
     seen_links: set[str] = set()
-    signal_hits: set[str] = set()
 
     anomaly_risk = 0
     anomaly_flags: list[str] = []
@@ -514,11 +465,6 @@ def _merge_page_results(pages: list[dict]) -> tuple[str, str, list[str], dict, d
             if link not in seen_links:
                 seen_links.add(link)
                 all_links.append(link)
-
-        payment_signals = page.get("payment_signals", {})
-        if isinstance(payment_signals, dict):
-            for item in payment_signals.get("signals", []):
-                signal_hits.add(str(item))
 
         anomaly = page.get("page_anomaly", {})
         if isinstance(anomaly, dict):
@@ -550,10 +496,6 @@ def _merge_page_results(pages: list[dict]) -> tuple[str, str, list[str], dict, d
         _normalise_text_blocks(all_text),
         _normalise_text_blocks(all_contact),
         all_links,
-        {
-            "has_donation_signals": bool(signal_hits),
-            "signals": sorted(signal_hits),
-        },
         {
             "anomaly_type": anomaly_type,
             "risk_contribution": anomaly_risk,
@@ -593,7 +535,6 @@ def _scrape_with_js(url: str, domain: str = "") -> dict:
             "error": None,
             "method": "js_rendered",
             "title_impersonation": _check_title_impersonation(parsed["title"], domain),
-            "payment_signals": parsed.get("payment_signals", {"has_donation_signals": False, "signals": []}),
             "page_anomaly": parsed.get("page_anomaly", {
                 "anomaly_type": None,
                 "risk_contribution": 0,
@@ -616,7 +557,6 @@ def _scrape_with_js(url: str, domain: str = "") -> dict:
             "error": "JS rendering not available",
             "method": "js_rendered",
             "title_impersonation": {},
-            "payment_signals": {"has_donation_signals": False, "signals": []},
             "page_anomaly": {
                 "anomaly_type": None,
                 "risk_contribution": 0,
@@ -638,7 +578,6 @@ def _scrape_with_js(url: str, domain: str = "") -> dict:
             "error": f"JS rendering failed: {str(exc)}",
             "method": "js_rendered",
             "title_impersonation": {},
-            "payment_signals": {"has_donation_signals": False, "signals": []},
             "page_anomaly": {
                 "anomaly_type": None,
                 "risk_contribution": 0,
@@ -691,7 +630,6 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
             "error": error_msg,
             "method": "both_failed",
             "title_impersonation": {},
-            "payment_signals": {"has_donation_signals": False, "signals": []},
             "page_anomaly": {
                 "anomaly_type": None,
                 "risk_contribution": 0,
@@ -743,7 +681,7 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
                     logger.debug("Secondary page exception for %s: %s", sec_url, exc)
 
     all_pages = [homepage] + secondary_results
-    combined_text, combined_contact, all_links, combined_payment_signals, combined_page_anomaly, combined_ml_reasoning_hints = _merge_page_results(all_pages)
+    combined_text, combined_contact, all_links, combined_page_anomaly, combined_ml_reasoning_hints = _merge_page_results(all_pages)
     pages_scraped = sum(1 for p in all_pages if p.get("success"))
 
     logger.debug(
@@ -765,7 +703,6 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
         "error": None,
         "method": homepage.get("method", "basic"),
         "title_impersonation": homepage.get("title_impersonation", {}),
-        "payment_signals": combined_payment_signals,
         "page_anomaly": combined_page_anomaly,
         "ml_reasoning_hints": combined_ml_reasoning_hints,
         "pages_scraped": pages_scraped,

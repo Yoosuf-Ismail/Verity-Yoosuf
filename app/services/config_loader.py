@@ -78,10 +78,6 @@ _FALLBACKS: dict[str, Any] = {
             "urgent", "act now", "immediately", "right now", "limited time",
             "before it's too late", "today only", "last chance"
         ],
-        "payment_pressure": [
-            "send money now", "wire transfer", "bank transfer", "gift card",
-            "crypto donation", "bitcoin donation", "pay immediately"
-        ],
         "emotional": [
             "save lives", "children are suffering", "they will die",
             "families need you", "innocent victims"

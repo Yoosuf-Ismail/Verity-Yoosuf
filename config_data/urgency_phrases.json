@@ -6,11 +6,6 @@
     "time is running out", "last chance", "today only", "24 hours",
     "deadline", "don't wait", "before it's too late"
   ],
-  "payment_pressure": [
-    "send money", "wire transfer", "western union", "moneygram",
-    "bitcoin donation", "crypto donation", "cryptocurrency", "gift card",
-    "pay now", "direct transfer", "cash only", "zelle", "venmo"
-  ],
   "emotional": [
     "children are dying", "people are starving", "only you can save",
     "lives depend on you", "you are their only hope", "don't let them die",

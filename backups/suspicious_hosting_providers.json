@@ -1,8 +1,0 @@
-{
-  "document_id": "suspicious_hosting_providers",
-  "description": "Hosting providers known for lax abuse policies. Detected via IP geolocation lookup. A site on one of these providers gets a small additional risk contribution.",
-  "items": [
-    "frantech", "buyvm", "sharktech", "hostkey", "aeza",
-    "combahton", "serverius", "quasi", "serverastra"
-  ]
-}
