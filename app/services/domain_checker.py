@@ -185,7 +185,7 @@ def _parse_rdap_response(data: dict, domain: str) -> dict:
     privacy = _check_whois_privacy(registrar, registrant_name)
 
     if not registered_str:
-        result = {
+        result: dict = {
             "domain_age_days": None,
             "registered_date": None,
             "expiry_date": expiry_str,
@@ -195,8 +195,9 @@ def _parse_rdap_response(data: dict, domain: str) -> dict:
             "flags": [],
             "source": "RDAP",
         }
-        if privacy["flag"]:
-            result["flags"].append(privacy["flag"])
+        privacy_flag = privacy.get("flag")
+        if privacy_flag:
+            result["flags"].append(privacy_flag)
         return result
 
     registered = datetime.strptime(registered_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
@@ -212,9 +213,10 @@ def _parse_rdap_response(data: dict, domain: str) -> dict:
             pass
 
     risk = privacy["risk_contribution"]
-    flags = []
-    if privacy["flag"]:
-        flags.append(privacy["flag"])
+    flags: list[str] = []
+    privacy_flag = privacy.get("flag")
+    if privacy_flag:
+        flags.append(privacy_flag)
 
     if age_days < 30:
         risk += 30
@@ -272,7 +274,7 @@ def _check_rdap(domain: str) -> dict:
 
         if platform in _LOW_SUSPICION_PLATFORMS:
             base_risk = 0
-            base_flags = []
+            base_flags: list[str] = []
             privacy_masked = False
         else:
             base_risk = 5
@@ -282,7 +284,7 @@ def _check_rdap(domain: str) -> dict:
             ]
             privacy_masked = True
 
-        result = {
+        result: dict = {
             "domain_age_days": None,
             "registered_date": None,
             "registrar": f"Hosted platform ({platform})",
@@ -362,9 +364,10 @@ def _check_whoisxml(domain: str) -> dict | None:
                 age_days = (datetime.now(timezone.utc) - registered).days
 
                 risk = privacy["risk_contribution"]
-                flags = []
-                if privacy["flag"]:
-                    flags.append(privacy["flag"])
+                flags: list[str] = []
+                privacy_flag = privacy.get("flag")
+                if privacy_flag:
+                    flags.append(privacy_flag)
 
                 if age_days < 30:
                     risk += 30
@@ -419,7 +422,7 @@ def _check_abuseipdb(ip: str) -> dict:
                 abuse_score = data.get("abuseConfidenceScore", 0)
                 total_reports = data.get("totalReports", 0)
                 risk = 0
-                flags = []
+                flags: list[str] = []
                 if abuse_score >= 80:
                     risk = 15
                     flags.append(f"Hosting IP has {abuse_score}% abuse confidence ({total_reports} reports)")
@@ -462,7 +465,7 @@ def _check_ipinfo(ip: str) -> dict:
                 data = response.json()
                 org = data.get("org", "")
                 risk = 0
-                flags = []
+                flags: list[str] = []
                 if any(s.lower() in org.lower() for s in SUSPICIOUS_HOSTING):
                     risk = 5
                     flags.append(f"Website hosted on {org} — associated with abuse-tolerant hosting")
@@ -499,7 +502,7 @@ def _check_greynoise(ip: str) -> dict:
                 classification = data.get("classification", "unknown")
                 name = data.get("name", "")
                 risk = 0
-                flags = []
+                flags: list[str] = []
                 if classification == "malicious":
                     risk = 10
                     flags.append(f"Hosting IP classified as malicious by GreyNoise ({name})")
@@ -531,40 +534,56 @@ def check_domain(domain: str) -> dict:
     domain_data = whoisxml_result if whoisxml_result else _check_rdap(clean_domain)
 
     ip = _resolve_ip(clean_domain)
-    abuse_result = _check_abuseipdb(ip) if ip else {"risk_contribution": 0, "flags": []}
+    abuse_result = _check_abuseipdb(ip) if ip else {"risk_contribution": 0, "flags": [], "checked": False}
     ipinfo_result = _check_ipinfo(ip) if ip else {"checked": False}
     greynoise_result = _check_greynoise(ip) if ip else {"checked": False}
 
     total_risk = (
         domain_data.get("risk_contribution", 0)
         + abuse_result.get("risk_contribution", 0)
-        + ipinfo_result.get("risk_contribution", 0)
-        + greynoise_result.get("risk_contribution", 0)
+        + (ipinfo_result.get("risk_contribution", 0) if ipinfo_result.get("checked") else 0)
+        + (greynoise_result.get("risk_contribution", 0) if greynoise_result.get("checked") else 0)
     )
 
-    all_flags = []
-    all_flags.extend(domain_data.get("flags", []))
+    all_flags: list[str] = []
+
+    # domain_data flags — always a list[str] from our own functions
+    domain_flags = domain_data.get("flags", [])
+    if isinstance(domain_flags, list):
+        all_flags.extend(domain_flags)
+
+    # abuse_result flags
     if abuse_result.get("checked"):
-        all_flags.extend(abuse_result.get("flags", []))
+        abuse_flags = abuse_result.get("flags", [])
+        if isinstance(abuse_flags, list):
+            all_flags.extend(abuse_flags)
+
+    # ipinfo_result flags
     if ipinfo_result.get("checked"):
-        all_flags.extend(ipinfo_result.get("flags", []))
+        ipinfo_flags = ipinfo_result.get("flags", [])
+        if isinstance(ipinfo_flags, list):
+            all_flags.extend(ipinfo_flags)
+
+    # greynoise_result flags
     if greynoise_result.get("checked"):
-        all_flags.extend(greynoise_result.get("flags", []))
+        greynoise_flags = greynoise_result.get("flags", [])
+        if isinstance(greynoise_flags, list):
+            all_flags.extend(greynoise_flags)
 
     return {
-        "domain_age_days": domain_data.get("domain_age_days"),
-        "registered_date": domain_data.get("registered_date"),
-        "expiry_date": domain_data.get("expiry_date"),
+        "domain_age_days":  domain_data.get("domain_age_days"),
+        "registered_date":  domain_data.get("registered_date"),
+        "expiry_date":      domain_data.get("expiry_date"),
         "days_until_expiry": domain_data.get("days_until_expiry"),
-        "registrar": domain_data.get("registrar", "Unknown"),
-        "privacy_masked": domain_data.get("privacy_masked", False),
-        "whois_source": domain_data.get("source", "RDAP"),
-        "hosted_platform": domain_data.get("hosted_platform"),
-        "ip_address": ip,
-        "abuse_check": abuse_result if abuse_result.get("checked") else None,
-        "ipinfo": ipinfo_result if ipinfo_result.get("checked") else None,
-        "greynoise": greynoise_result if greynoise_result.get("checked") else None,
+        "registrar":        domain_data.get("registrar", "Unknown"),
+        "privacy_masked":   domain_data.get("privacy_masked", False),
+        "whois_source":     domain_data.get("source", "RDAP"),
+        "hosted_platform":  domain_data.get("hosted_platform"),
+        "ip_address":       ip,
+        "abuse_check":      abuse_result if abuse_result.get("checked") else None,
+        "ipinfo":           ipinfo_result if ipinfo_result.get("checked") else None,
+        "greynoise":        greynoise_result if greynoise_result.get("checked") else None,
         "risk_contribution": min(40, total_risk),
-        "flags": all_flags,
-        "error": domain_data.get("error"),
+        "flags":            all_flags,
+        "error":            domain_data.get("error"),
     }

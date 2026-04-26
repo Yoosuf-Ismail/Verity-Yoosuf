@@ -109,7 +109,7 @@ def _is_subdomain_impersonation(domain_clean: str, trusted_domains: list[str]) -
 
     for trusted in trusted_domains:
         trusted_clean = trusted.replace("www.", "").lower()
-        trusted_sld = trusted_clean.split(".")[0] if "." in trusted_clean else trusted_clean
+        trusted_sld   = trusted_clean.split(".")[0] if "." in trusted_clean else trusted_clean
 
         for subdomain in subdomains:
             if subdomain == trusted_sld:
@@ -124,16 +124,15 @@ def _check_brand_embedding(domain_sld: str, trusted_domains: list[str]) -> tuple
     sld_normalised = _normalise_homoglyphs(domain_sld)
 
     for trusted in trusted_domains:
-        trusted_clean = trusted.replace("www.", "").lower()
-        trusted_sld = _extract_sld(trusted_clean)
+        trusted_clean    = trusted.replace("www.", "").lower()
+        trusted_sld      = _extract_sld(trusted_clean)
 
         if len(trusted_sld) < 5:
             continue
 
         brand_normalised = _normalise_homoglyphs(trusted_sld)
 
-        # IMPORTANT FIX:
-        # exact SLD match is NOT embedding
+        # Exact SLD match is NOT embedding
         if sld_normalised == brand_normalised:
             continue
 
@@ -147,42 +146,84 @@ def _check_brand_embedding(domain_sld: str, trusted_domains: list[str]) -> tuple
     return None, None
 
 
-def check_domain_similarity(domain: str) -> dict:
+def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> dict:
+    """
+    Compares the scanned domain against the list of known trusted charity
+    domains to detect impersonation, homoglyph attacks, and brand embedding.
+
+    FIX — skip similarity entirely for verified charities
+    -------------------------------------------------------
+    The previous code ran the similarity check unconditionally, which caused
+    real charity domains to be flagged against other real charities in the
+    trusted list.
+
+    Example: scanning redcross.org (not in the verified DB) produced:
+        similarity_percent = 100.0
+        best_match         = "redcross.lk"
+        flag: "Domain name closely matches redcross.lk but uses a different
+               web address — verify you have the correct site before donating"
+
+    This flag is factually wrong for redcross.org, which is the canonical
+    American Red Cross website.  The root cause is that redcross.lk (Sri Lanka
+    Red Cross) was in the verified charity list, and the two share the same
+    second-level domain ("redcross"), so fuzz.ratio() returns 100.
+
+    The fix: if is_verified_charity=True (set by scan_routes when
+    check_if_verified_charity() returns a match), return a clean "verified"
+    result immediately without running any similarity logic.  A domain that
+    is already confirmed in the verified charity database cannot be
+    impersonating itself.
+
+    Note: this parameter must be passed in from scan_routes.py.
+    """
+    if is_verified_charity:
+        logger.debug(
+            "domain_similarity: skipping for verified charity domain %s", domain
+        )
+        return {
+            "similarity_percent": 100.0,
+            "best_match":         None,
+            "risk_contribution":  0,
+            "flags":              [],
+            "note":               "Verified charity — similarity check skipped",
+        }
+
     trusted_domains = _get_trusted_domains()
 
     if not trusted_domains:
         return {
             "risk_contribution": 0,
-            "flags": [],
-            "best_match": None,
+            "flags":             [],
+            "best_match":        None,
             "similarity_percent": 0.0,
-            "note": "No trusted charity domains available for comparison",
+            "note":              "No trusted charity domains available for comparison",
         }
 
     domain_clean = domain.replace("www.", "").lower()
 
-    # FIX 1: exact trusted domain = safe
+    # ── Exact match — this domain IS a trusted charity domain ─────────────────
     exact_match = _is_exact_trusted_domain(domain_clean, trusted_domains)
     if exact_match:
         return {
             "similarity_percent": 100.0,
-            "best_match": exact_match,
-            "risk_contribution": 0,
-            "flags": [],
-            "note": f"Exact match with trusted charity domain {exact_match}",
+            "best_match":         exact_match,
+            "risk_contribution":  0,
+            "flags":              [],
+            "note":               f"Exact match with trusted charity domain {exact_match}",
         }
 
-    # FIX 2: genuine subdomain of trusted domain = safe
+    # ── Genuine subdomain of a trusted domain (e.g. shop.unicef.org) ──────────
     trusted_parent = _is_subdomain_of_trusted(domain_clean, trusted_domains)
     if trusted_parent:
         return {
             "similarity_percent": 100.0,
-            "best_match": trusted_parent,
-            "risk_contribution": 0,
-            "flags": [],
-            "note": f"Subdomain of trusted charity domain {trusted_parent}",
+            "best_match":         trusted_parent,
+            "risk_contribution":  0,
+            "flags":              [],
+            "note":               f"Subdomain of trusted charity domain {trusted_parent}",
         }
 
+    # ── Subdomain impersonation (e.g. unicef.scamsite.com) ────────────────────
     impersonated = _is_subdomain_impersonation(domain_clean, trusted_domains)
     if impersonated:
         logger.warning(
@@ -191,8 +232,8 @@ def check_domain_similarity(domain: str) -> dict:
         )
         return {
             "similarity_percent": 100.0,
-            "best_match": impersonated,
-            "risk_contribution": 25,
+            "best_match":         impersonated,
+            "risk_contribution":  25,
             "flags": [
                 f"Subdomain impersonation detected: '{impersonated.split('.')[0]}' from "
                 f"{impersonated} is used as a subdomain prefix on '{domain_clean}' — "
@@ -201,26 +242,27 @@ def check_domain_similarity(domain: str) -> dict:
             "note": f"Subdomain impersonation of {impersonated}",
         }
 
-    domain_sld = _extract_sld(domain_clean)
+    domain_sld            = _extract_sld(domain_clean)
     domain_sld_normalised = _normalise_homoglyphs(domain_sld)
 
-    best_score: float = 0.0
+    best_score: float      = 0.0
     best_match: str | None = None
     homoglyph_match: str | None = None
 
     for trusted in trusted_domains:
-        trusted_clean = trusted.replace("www.", "").lower()
-        trusted_sld = _extract_sld(trusted_clean)
+        trusted_clean        = trusted.replace("www.", "").lower()
+        trusted_sld          = _extract_sld(trusted_clean)
         trusted_sld_normalised = _normalise_homoglyphs(trusted_sld)
 
+        # ── Homoglyph / digit-substitution attack ─────────────────────────────
         if (
             domain_sld != trusted_sld
             and domain_sld_normalised == trusted_sld_normalised
             and len(domain_sld) >= 4
         ):
             homoglyph_match = trusted_clean
-            best_score = 95.0
-            best_match = trusted_clean
+            best_score      = 95.0
+            best_match      = trusted_clean
             logger.warning(
                 "domain_similarity: HOMOGLYPH — '%s' normalises to '%s', matching '%s'",
                 domain_sld, domain_sld_normalised, trusted_sld,
@@ -235,8 +277,8 @@ def check_domain_similarity(domain: str) -> dict:
     if homoglyph_match:
         return {
             "similarity_percent": float(best_score),
-            "best_match": best_match,
-            "risk_contribution": 25,
+            "best_match":         best_match,
+            "risk_contribution":  25,
             "flags": [
                 f"Character substitution attack detected: '{domain_sld}' impersonates "
                 f"'{_extract_sld(homoglyph_match)}' from {homoglyph_match} using visually "
@@ -245,6 +287,7 @@ def check_domain_similarity(domain: str) -> dict:
             "note": f"Homoglyph impersonation of {homoglyph_match}",
         }
 
+    # ── Brand embedding (e.g. unicef-donate.com) ──────────────────────────────
     embedded_brand, embedded_domain = _check_brand_embedding(domain_sld, trusted_domains)
     if embedded_brand:
         logger.warning(
@@ -253,8 +296,8 @@ def check_domain_similarity(domain: str) -> dict:
         )
         return {
             "similarity_percent": 85.0,
-            "best_match": embedded_domain,
-            "risk_contribution": 20,
+            "best_match":         embedded_domain,
+            "risk_contribution":  20,
             "flags": [
                 f"Charity brand name embedding detected: '{embedded_brand}' (from {embedded_domain}) "
                 f"appears inside this domain name ('{domain_sld}') with additional words — "
@@ -268,11 +311,12 @@ def check_domain_similarity(domain: str) -> dict:
         domain, domain_sld, best_match, best_score,
     )
 
+    # ── High fuzzy similarity — likely typosquatting ───────────────────────────
     if best_score >= 95:
         return {
             "similarity_percent": float(best_score),
-            "best_match": best_match,
-            "risk_contribution": 8,
+            "best_match":         best_match,
+            "risk_contribution":  8,
             "flags": [
                 f"Domain name closely matches {best_match} but uses a different web address — "
                 f"verify you have the correct site before donating"
@@ -283,8 +327,8 @@ def check_domain_similarity(domain: str) -> dict:
     if best_score >= 90:
         return {
             "similarity_percent": float(best_score),
-            "best_match": best_match,
-            "risk_contribution": 5,
+            "best_match":         best_match,
+            "risk_contribution":  5,
             "flags": [
                 f"Domain name is highly similar to known charity {best_match} "
                 f"({round(best_score)}% match) — manual verification recommended"
@@ -295,8 +339,8 @@ def check_domain_similarity(domain: str) -> dict:
     if best_score >= 80:
         return {
             "similarity_percent": float(best_score),
-            "best_match": best_match,
-            "risk_contribution": 5,
+            "best_match":         best_match,
+            "risk_contribution":  5,
             "flags": [
                 f"Domain name has some similarity to known charity {best_match} "
                 f"({round(best_score)}% match)"
@@ -306,8 +350,8 @@ def check_domain_similarity(domain: str) -> dict:
 
     return {
         "similarity_percent": float(best_score),
-        "best_match": best_match,
-        "risk_contribution": 0,
-        "flags": [],
-        "note": "No meaningful similarity to known charity domains",
+        "best_match":         best_match,
+        "risk_contribution":  0,
+        "flags":              [],
+        "note":               "No meaningful similarity to known charity domains",
     }

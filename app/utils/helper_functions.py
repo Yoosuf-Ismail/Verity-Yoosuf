@@ -17,29 +17,55 @@ def safe_run(func: Callable, *args, default: Any = None, label: str = "", **kwar
         return default
 
 
-def retry(times: int = 3, delay: float = 1.0, exceptions: tuple = (Exception,)):
-    # Decorator that retries a function up to 3 times attempts on failure.
+def retry(
+    times: int = 3,
+    delay: float = 1.0,
+    exceptions: tuple[type[BaseException], ...] = (Exception,),
+) -> Callable:
+    """
+    Decorator that retries a function up to `times` attempts on failure.
 
-    if not isinstance(exceptions, tuple) or not exceptions:
+    Parameters
+    ----------
+    times      : number of total attempts (default 3)
+    delay      : seconds to wait between attempts (default 1.0)
+    exceptions : tuple of exception *classes* to catch (default (Exception,))
+
+    Raises
+    ------
+    TypeError  : if `exceptions` is not a non-empty tuple of exception classes
+    """
+    # ── Validate `exceptions` at decoration time ──────────────────────────────
+    if not isinstance(exceptions, tuple) or len(exceptions) == 0:
         raise TypeError(
             f"retry(): `exceptions` must be a non-empty tuple of exception classes, "
             f"got {exceptions!r}"
         )
-    for exc_type in exceptions:
-        if not (isinstance(exc_type, type) and issubclass(exc_type, BaseException)):
+
+    for item in exceptions:
+        # Use a plain isinstance check on `type` first, then issubclass.
+        # This avoids the Pylance "bool | Unknown" narrowing issue that arises
+        # when issubclass is called directly on an unnarrowed `Any`-typed item.
+        if not isinstance(item, type):
             raise TypeError(
                 f"retry(): every item in `exceptions` must be an exception class, "
-                f"got {exc_type!r}"
+                f"got {item!r} (type: {type(item).__name__})"
+            )
+        if not issubclass(item, BaseException):
+            raise TypeError(
+                f"retry(): every item in `exceptions` must be an exception class, "
+                f"got {item!r}"
             )
 
+    # ── Build the decorator ───────────────────────────────────────────────────
     def decorator(func: Callable) -> Callable:
         @functools.wraps(func)
-        def wrapper(*args, **kwargs):
-            last_exc = None
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            last_exc: BaseException | None = None
             for attempt in range(1, times + 1):
                 try:
                     return func(*args, **kwargs)
-                except exceptions as exc:
+                except exceptions as exc:  # type: ignore[misc]
                     last_exc = exc
                     logger.warning(
                         "Attempt %d/%d failed for %s: %s",
@@ -47,12 +73,18 @@ def retry(times: int = 3, delay: float = 1.0, exceptions: tuple = (Exception,)):
                     )
                     if attempt < times:
                         time.sleep(delay)
+
             logger.error(
                 "All %d attempts failed for %s: %s",
                 times, func.__name__, last_exc,
             )
-            raise last_exc
+            if last_exc is not None:
+                raise last_exc
+            # Should never reach here, but satisfies type-checkers
+            raise RuntimeError(f"retry(): {func.__name__} failed after {times} attempts")
+
         return wrapper
+
     return decorator
 
 

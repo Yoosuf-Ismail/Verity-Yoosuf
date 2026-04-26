@@ -30,9 +30,6 @@ def _normalise_verdict(verdict: str) -> str:
 
 
 # Verdicts that warrant an operator alert / appear in the flagged feed.
-# NOTE: 'SAFE' normalises to VERY_LOW_RISK — it is intentionally NOT in this
-# set. Any legacy sweep for 'SAFE' documents would always result in 0 matches
-# because _normalise_verdict("SAFE") → "VERY_LOW_RISK" which is not flagged.
 _FLAGGED_VERDICTS = {"HIGH_RISK", "SUSPICIOUS"}
 
 # Legacy verdict strings that map to a flagged verdict (currently only HIGH RISK).
@@ -68,7 +65,16 @@ def platform_stats():
 
 @analytics_bp.route("/analytics/recent", methods=["GET"])
 def recent_scans():
-    """Returns the most recent scan results across all users."""
+    """
+    Returns the most recent scan results across all users.
+
+    BUG FIX: verdict field is now normalised before being returned.
+    Previously, legacy documents storing 'SAFE' or 'HIGH RISK' (with a space)
+    would be returned as-is, causing the frontend to receive inconsistent
+    verdict strings that didn't match the 4-tier display logic.
+    The normalised verdict is included as 'verdict' while the raw stored value
+    is preserved as 'verdict_raw' for debugging purposes.
+    """
     try:
         db = get_db()
         if not db:
@@ -89,10 +95,15 @@ def recent_scans():
         scans: list[dict] = []
         for doc in docs:
             data = doc.to_dict() or {}
+            raw_verdict = data.get("verdict", "")
+            normalised = _normalise_verdict(raw_verdict)
             scans.append({
                 "scan_id":        doc.id,
                 "domain":         data.get("domain"),
-                "verdict":        data.get("verdict"),
+                # Return the normalised verdict so the frontend always receives
+                # a consistent 4-tier value regardless of document age.
+                "verdict":        normalised,
+                "verdict_raw":    raw_verdict,
                 "score":          data.get("score"),
                 "timestamp":      data.get("timestamp"),
                 "matched_crisis": data.get("matched_crisis"),
@@ -166,12 +177,6 @@ def verdict_breakdown():
     """
     Returns a count of scans per verdict tier, normalised across legacy and
     current verdict strings.
-
-    4-tier breakdown:
-        high_risk     — score 80–100
-        suspicious    — score 50–79
-        low_risk      — score 20–49
-        very_low_risk — score 0–19  (includes legacy 'SAFE' documents)
     """
     try:
         db = get_db()
@@ -220,11 +225,11 @@ def flagged_scans():
 
     Also sweeps for the legacy "HIGH RISK" (space variant) stored in older
     documents. The legacy "SAFE" verdict is NOT included because it normalises
-    to VERY_LOW_RISK, which is not a flagged verdict — the previous code's
-    SAFE sweep was a no-op that produced zero matches.
+    to VERY_LOW_RISK, which is not a flagged verdict.
 
-    LOW_RISK and VERY_LOW_RISK are intentionally excluded — they do not
-    represent actionable fraud signals.
+    BUG FIX: The verdict returned to the caller is now the normalised value
+    so the frontend always receives a consistent 4-tier string. The raw stored
+    value is preserved as verdict_raw for debugging.
     """
     try:
         db = get_db()
@@ -251,26 +256,26 @@ def flagged_scans():
             )
             for doc in docs:
                 data       = doc.to_dict() or {}
-                normalised = _normalise_verdict(data.get("verdict", ""))
+                raw_verdict = data.get("verdict", "")
+                normalised = _normalise_verdict(raw_verdict)
                 if normalised not in _FLAGGED_VERDICTS:
                     continue
                 scans.append({
                     "scan_id":        doc.id,
                     "domain":         data.get("domain"),
                     "url":            data.get("url"),
-                    "verdict":        data.get("verdict"),
+                    "verdict":        normalised,
+                    "verdict_raw":    raw_verdict,
                     "score":          data.get("score"),
                     "timestamp":      data.get("timestamp"),
                     "matched_crisis": data.get("matched_crisis"),
                 })
 
-        # BUG FIX: Only sweep legacy variants that actually map to flagged verdicts.
-        # "SAFE" is intentionally excluded — it normalises to VERY_LOW_RISK (not flagged).
-        # Only "HIGH RISK" (spaced) → HIGH_RISK (flagged) is a valid legacy sweep.
+        # Sweep legacy variants that actually map to flagged verdicts.
         for legacy_verdict in _LEGACY_FLAGGED_VERDICTS:
             normalised = _normalise_verdict(legacy_verdict)
             if normalised not in _FLAGGED_VERDICTS:
-                continue   # Safety check — skip if legacy maps to non-flagged verdict
+                continue
             docs = (
                 db.collection("scan_results")
                 .where(filter=FieldFilter("verdict", "==", legacy_verdict))
@@ -280,11 +285,13 @@ def flagged_scans():
             )
             for doc in docs:
                 data = doc.to_dict() or {}
+                raw_verdict = data.get("verdict", "")
                 scans.append({
                     "scan_id":        doc.id,
                     "domain":         data.get("domain"),
                     "url":            data.get("url"),
-                    "verdict":        data.get("verdict"),
+                    "verdict":        _normalise_verdict(raw_verdict),
+                    "verdict_raw":    raw_verdict,
                     "score":          data.get("score"),
                     "timestamp":      data.get("timestamp"),
                     "matched_crisis": data.get("matched_crisis"),

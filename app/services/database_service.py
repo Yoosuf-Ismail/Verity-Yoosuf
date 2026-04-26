@@ -43,6 +43,14 @@ def get_db() -> Client | None:
     return _db
 
 
+def _require_db(caller: str) -> Client | None:
+    """Returns the db client, logging a warning and returning None if unavailable."""
+    if _db is None:
+        logger.warning("%s skipped — database unavailable", caller)
+        return None
+    return _db
+
+
 def _doc_dict(doc: DocumentSnapshot) -> dict[str, Any]:
     return cast(dict[str, Any], doc.to_dict() or {})
 
@@ -54,11 +62,11 @@ def _clean_domain(domain: str) -> str:
 # ── Scan results ──────────────────────────────────────────────────────────────
 
 def save_scan_result(scan_data: dict[str, Any]) -> str | None:
-    if not _db:
-        logger.warning("save_scan_result skipped — database unavailable")
+    db = _require_db("save_scan_result")
+    if not db:
         return None
     try:
-        doc_ref = _db.collection("scan_results").add(scan_data)
+        doc_ref = db.collection("scan_results").add(scan_data)
         return doc_ref[1].id
     except Exception as exc:
         logger.error("save_scan_result error: %s", exc)
@@ -66,11 +74,12 @@ def save_scan_result(scan_data: dict[str, Any]) -> str | None:
 
 
 def get_user_scan_history(user_id: str) -> list[dict[str, Any]]:
-    if not _db:
+    db = _require_db("get_user_scan_history")
+    if not db:
         return []
     try:
         docs = (
-            _db.collection("scan_results")
+            db.collection("scan_results")
             .where(filter=FieldFilter("user_id", "==", user_id))
             .order_by("timestamp", direction=Query.DESCENDING)
             .stream()
@@ -82,13 +91,14 @@ def get_user_scan_history(user_id: str) -> list[dict[str, Any]]:
 
 
 def update_username_in_scans(user_id: str, new_username: str) -> int:
-    if not _db:
+    db = _require_db("update_username_in_scans")
+    if not db:
         return 0
 
     updated_count = 0
     try:
         docs = (
-            _db.collection("scan_results")
+            db.collection("scan_results")
             .where(filter=FieldFilter("user_id", "==", user_id))
             .stream()
         )
@@ -112,7 +122,8 @@ def update_username_in_scans(user_id: str, new_username: str) -> int:
 
 
 def get_user_scan_stats(user_id: str) -> dict:
-    if not _db:
+    db = _require_db("get_user_scan_stats")
+    if not db:
         return {
             "total_scans":   0,
             "high_risk":     0,
@@ -124,7 +135,7 @@ def get_user_scan_stats(user_id: str) -> dict:
     try:
         scans = [
             _doc_dict(doc)
-            for doc in _db.collection("scan_results")
+            for doc in db.collection("scan_results")
             .where(filter=FieldFilter("user_id", "==", user_id))
             .stream()
         ]
@@ -153,7 +164,8 @@ def get_user_scan_stats(user_id: str) -> dict:
 
 
 def get_platform_stats() -> dict:
-    if not _db:
+    db = _require_db("get_platform_stats")
+    if not db:
         return {
             "total_scans":   0,
             "high_risk":     0,
@@ -163,7 +175,7 @@ def get_platform_stats() -> dict:
         }
 
     try:
-        scans = [_doc_dict(doc) for doc in _db.collection("scan_results").stream()]
+        scans = [_doc_dict(doc) for doc in db.collection("scan_results").stream()]
 
         def _v(s: dict) -> str:
             v = (s.get("verdict") or "").replace(" ", "_").upper()
@@ -191,11 +203,11 @@ def get_platform_stats() -> dict:
 # ── Community reports ─────────────────────────────────────────────────────────
 
 def save_report(report_data: dict[str, Any]) -> str | None:
-    if not _db:
-        logger.warning("save_report skipped — database unavailable")
+    db = _require_db("save_report")
+    if not db:
         return None
     try:
-        doc_ref = _db.collection("community_reports").add(report_data)
+        doc_ref = db.collection("community_reports").add(report_data)
         return doc_ref[1].id
     except Exception as exc:
         logger.error("save_report error: %s", exc)
@@ -203,11 +215,12 @@ def save_report(report_data: dict[str, Any]) -> str | None:
 
 
 def report_exists_for_user(url: str, submitted_by: str) -> bool:
-    if not _db:
+    db = _require_db("report_exists_for_user")
+    if not db:
         return False
     try:
         docs = (
-            _db.collection("community_reports")
+            db.collection("community_reports")
             .where(filter=FieldFilter("url", "==", url))
             .where(filter=FieldFilter("submitted_by", "==", submitted_by))
             .limit(1)
@@ -220,11 +233,12 @@ def report_exists_for_user(url: str, submitted_by: str) -> bool:
 
 
 def get_all_reports() -> list[dict[str, Any]]:
-    if not _db:
+    db = _require_db("get_all_reports")
+    if not db:
         return []
     try:
         docs = (
-            _db.collection("community_reports")
+            db.collection("community_reports")
             .order_by("upvotes", direction=Query.DESCENDING)
             .stream()
         )
@@ -235,11 +249,12 @@ def get_all_reports() -> list[dict[str, Any]]:
 
 
 def get_reports_by_crisis(crisis_name: str) -> list[dict[str, Any]]:
-    if not _db:
+    db = _require_db("get_reports_by_crisis")
+    if not db:
         return []
     try:
         docs = (
-            _db.collection("community_reports")
+            db.collection("community_reports")
             .where(filter=FieldFilter("crisis", "==", crisis_name))
             .stream()
         )
@@ -250,11 +265,12 @@ def get_reports_by_crisis(crisis_name: str) -> list[dict[str, Any]]:
 
 
 def get_reports_by_country(country_id: str) -> list[dict[str, Any]]:
-    if not _db:
+    db = _require_db("get_reports_by_country")
+    if not db:
         return []
     try:
         docs = (
-            _db.collection("community_reports")
+            db.collection("community_reports")
             .where(filter=FieldFilter("country_id", "==", country_id))
             .stream()
         )
@@ -265,10 +281,11 @@ def get_reports_by_country(country_id: str) -> list[dict[str, Any]]:
 
 
 def upvote_report_by_id(report_id: str) -> bool:
-    if not _db:
+    db = _require_db("upvote_report_by_id")
+    if not db:
         return False
     try:
-        _db.collection("community_reports").document(report_id).update({
+        db.collection("community_reports").document(report_id).update({
             "upvotes": Increment(1)
         })
         return True
@@ -278,11 +295,11 @@ def upvote_report_by_id(report_id: str) -> bool:
 
 
 def save_feedback(feedback_data: dict[str, Any]) -> str | None:
-    if not _db:
-        logger.warning("save_feedback skipped — database unavailable")
+    db = _require_db("save_feedback")
+    if not db:
         return None
     try:
-        doc_ref = _db.collection("scan_feedback").add(feedback_data)
+        doc_ref = db.collection("scan_feedback").add(feedback_data)
         return doc_ref[1].id
     except Exception as exc:
         logger.error("save_feedback error: %s", exc)
@@ -292,11 +309,12 @@ def save_feedback(feedback_data: dict[str, Any]) -> str | None:
 # ── Crisis events ─────────────────────────────────────────────────────────────
 
 def get_active_crisis_events() -> list[dict[str, Any]]:
-    if not _db:
+    db = _require_db("get_active_crisis_events")
+    if not db:
         return []
     try:
         docs = (
-            _db.collection("crisis_events")
+            db.collection("crisis_events")
             .where(filter=FieldFilter("status", "==", "active"))
             .stream()
         )
@@ -307,10 +325,11 @@ def get_active_crisis_events() -> list[dict[str, Any]]:
 
 
 def get_all_crisis_events() -> list[dict[str, Any]]:
-    if not _db:
+    db = _require_db("get_all_crisis_events")
+    if not db:
         return []
     try:
-        docs = _db.collection("crisis_events").stream()
+        docs = db.collection("crisis_events").stream()
         return [{"id": doc.id, **_doc_dict(doc)} for doc in docs]
     except Exception as exc:
         logger.error("get_all_crisis_events error: %s", exc)
@@ -318,10 +337,11 @@ def get_all_crisis_events() -> list[dict[str, Any]]:
 
 
 def increment_crisis_scam_count(crisis_id: str) -> None:
-    if not _db:
+    db = _require_db("increment_crisis_scam_count")
+    if not db:
         return
     try:
-        _db.collection("crisis_events").document(crisis_id).update(
+        db.collection("crisis_events").document(crisis_id).update(
             {"donation_scam_count": Increment(1)}
         )
         logger.debug("Incremented scam count for crisis_id=%s", crisis_id)
@@ -332,11 +352,12 @@ def increment_crisis_scam_count(crisis_id: str) -> None:
 # ── Charities ─────────────────────────────────────────────────────────────────
 
 def get_verified_charities() -> list[dict[str, Any]]:
-    if not _db:
+    db = _require_db("get_verified_charities")
+    if not db:
         return []
     try:
         docs = (
-            _db.collection("charities")
+            db.collection("charities")
             .where(filter=FieldFilter("verified", "==", True))
             .stream()
         )
@@ -347,18 +368,18 @@ def get_verified_charities() -> list[dict[str, Any]]:
 
 
 def get_charities_for_crisis(crisis_id: str) -> list[dict[str, Any]]:
-    if not _db:
+    db = _require_db("get_charities_for_crisis")
+    if not db:
         return []
 
     try:
         links = (
-            _db.collection("charity_crisis_events")
+            db.collection("charity_crisis_events")
             .where(filter=FieldFilter("crisis_id", "==", crisis_id))
             .where(filter=FieldFilter("is_active", "==", True))
             .stream()
         )
 
-        # BUG FIX: deduplicate charity_ids in case of duplicate link documents
         charity_ids: list[str] = []
         seen_ids: set[str] = set()
         for doc in links:
@@ -375,7 +396,7 @@ def get_charities_for_crisis(crisis_id: str) -> list[dict[str, Any]]:
         for charity_id in charity_ids:
             charity_doc = cast(
                 DocumentSnapshot,
-                _db.collection("charities").document(charity_id).get()
+                db.collection("charities").document(charity_id).get()
             )
             if charity_doc.exists:
                 charities.append({"id": charity_doc.id, **_doc_dict(charity_doc)})
@@ -390,27 +411,18 @@ def get_charities_for_crisis(crisis_id: str) -> list[dict[str, Any]]:
 def check_if_verified_charity(domain: str) -> dict[str, Any] | None:
     """
     Checks whether a domain belongs to a verified charity in the database.
-
-    BUG FIX: Previous implementation streamed ALL verified charities then
-    compared domains in Python — O(n) with no server-side filtering.
-
-    Fixed: Use a server-side indexed query on the `domain` field. Requires
-    a Firestore composite index on (verified==true, domain==X) — add this
-    index in the Firebase console or firestore.indexes.json.
-
-    Normalises the scanned domain before comparison to handle www. prefixes.
-    Also normalises DB domains on read, since historical data may not be
-    pre-normalised.
+    Uses server-side Firestore queries with a composite index on
+    (verified==true, domain==X). Falls back to www. prefix variant.
     """
-    if not _db:
+    db = _require_db("check_if_verified_charity")
+    if not db:
         return None
 
     clean_domain = _clean_domain(domain)
 
     try:
-        # Primary: indexed query — fast O(1) lookup
         docs = (
-            _db.collection("charities")
+            db.collection("charities")
             .where(filter=FieldFilter("verified", "==", True))
             .where(filter=FieldFilter("domain", "==", clean_domain))
             .limit(1)
@@ -419,9 +431,8 @@ def check_if_verified_charity(domain: str) -> dict[str, Any] | None:
         for doc in docs:
             return {"id": doc.id, **_doc_dict(doc)}
 
-        # Fallback: also try with www. prefix in case DB stores it differently
         docs_www = (
-            _db.collection("charities")
+            db.collection("charities")
             .where(filter=FieldFilter("verified", "==", True))
             .where(filter=FieldFilter("domain", "==", f"www.{clean_domain}"))
             .limit(1)
@@ -438,15 +449,22 @@ def check_if_verified_charity(domain: str) -> dict[str, Any] | None:
 
 
 def get_charity_phones(charity_id: str) -> list[str]:
-    if not _db:
+    db = _require_db("get_charity_phones")
+    if not db:
         return []
     try:
         docs = (
-            _db.collection("charity_phones")
+            db.collection("charity_phones")
             .where(filter=FieldFilter("charity_id", "==", charity_id))
             .stream()
         )
-        return [doc.to_dict().get("phone_number", "") for doc in docs]
+        # FIX: doc.to_dict() returns dict | None.  Without the `or {}` guard,
+        # calling .get() on a None return raises AttributeError at runtime and
+        # is flagged by Pylance as reportOptionalMemberAccess (Ln 469, Col 31).
+        return [
+            (doc.to_dict() or {}).get("phone_number", "")
+            for doc in docs
+        ]
     except Exception as exc:
         logger.error("get_charity_phones error: %s", exc)
         return []
@@ -455,10 +473,11 @@ def get_charity_phones(charity_id: str) -> list[str]:
 # ── Countries ─────────────────────────────────────────────────────────────────
 
 def get_all_countries() -> list[dict[str, Any]]:
-    if not _db:
+    db = _require_db("get_all_countries")
+    if not db:
         return []
     try:
-        docs = _db.collection("countries").stream()
+        docs = db.collection("countries").stream()
         return [{"id": doc.id, **_doc_dict(doc)} for doc in docs]
     except Exception as exc:
         logger.error("get_all_countries error: %s", exc)
@@ -466,10 +485,11 @@ def get_all_countries() -> list[dict[str, Any]]:
 
 
 def get_country(country_id: str) -> dict[str, Any] | None:
-    if not _db:
+    db = _require_db("get_country")
+    if not db:
         return None
     try:
-        doc = cast(DocumentSnapshot, _db.collection("countries").document(country_id).get())
+        doc = cast(DocumentSnapshot, db.collection("countries").document(country_id).get())
         if not doc.exists:
             return None
         return {"id": doc.id, **_doc_dict(doc)}
@@ -481,10 +501,11 @@ def get_country(country_id: str) -> dict[str, Any] | None:
 # ── User accounts ─────────────────────────────────────────────────────────────
 
 def create_user(user_data: dict[str, Any]) -> str | None:
-    if not _db:
+    db = _require_db("create_user")
+    if not db:
         return "offline-mode"
     try:
-        doc_ref = _db.collection("user_accounts").add(user_data)
+        doc_ref = db.collection("user_accounts").add(user_data)
         return doc_ref[1].id
     except Exception as exc:
         logger.error("create_user error: %s", exc)
@@ -492,11 +513,12 @@ def create_user(user_data: dict[str, Any]) -> str | None:
 
 
 def get_user_by_username(username: str) -> dict[str, Any] | None:
-    if not _db:
+    db = _require_db("get_user_by_username")
+    if not db:
         return None
     try:
         docs = (
-            _db.collection("user_accounts")
+            db.collection("user_accounts")
             .where(filter=FieldFilter("username", "==", username))
             .limit(1)
             .stream()
@@ -510,10 +532,11 @@ def get_user_by_username(username: str) -> dict[str, Any] | None:
 
 
 def get_user_by_id(user_id: str) -> dict[str, Any] | None:
-    if not _db:
+    db = _require_db("get_user_by_id")
+    if not db:
         return None
     try:
-        doc = cast(DocumentSnapshot, _db.collection("user_accounts").document(user_id).get())
+        doc = cast(DocumentSnapshot, db.collection("user_accounts").document(user_id).get())
         if not doc.exists:
             return None
         return {"id": doc.id, **_doc_dict(doc)}
@@ -523,10 +546,11 @@ def get_user_by_id(user_id: str) -> dict[str, Any] | None:
 
 
 def update_user(user_id: str, updates: dict[str, Any]) -> bool:
-    if not _db:
+    db = _require_db("update_user")
+    if not db:
         return False
     try:
-        _db.collection("user_accounts").document(user_id).update(updates)
+        db.collection("user_accounts").document(user_id).update(updates)
         return True
     except Exception as exc:
         logger.error("update_user error: %s", exc)
@@ -536,10 +560,11 @@ def update_user(user_id: str, updates: dict[str, Any]) -> bool:
 # ── Scam wallets ──────────────────────────────────────────────────────────────
 
 def get_known_scam_wallet_docs() -> list[dict[str, Any]]:
-    if not _db:
+    db = _require_db("get_known_scam_wallet_docs")
+    if not db:
         return []
     try:
-        docs = _db.collection("scam_wallets").stream()
+        docs = db.collection("scam_wallets").stream()
         return [{"id": doc.id, **_doc_dict(doc)} for doc in docs]
     except Exception as exc:
         logger.error("get_known_scam_wallet_docs error: %s", exc)
