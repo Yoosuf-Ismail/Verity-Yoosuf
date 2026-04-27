@@ -1,5 +1,6 @@
 import os
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urljoin, urlparse
 
@@ -17,7 +18,7 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 ENABLE_JS_RENDERING = os.getenv("ENABLE_JS_RENDERING", "false").lower() == "true"
 JS_UPGRADE_THRESHOLD = 200
 
-BASIC_TIMEOUT = 10
+BASIC_TIMEOUT = 12
 BASIC_MAX_RETRIES = 3
 
 _HIGH_VALUE_PATHS: list[list[str]] = [
@@ -43,11 +44,19 @@ USER_AGENTS = [
     ),
 ]
 
+# More complete browser-like headers to avoid bot detection
 BASE_HEADERS = {
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
+    "Accept-Encoding": "gzip, deflate, br",
     "Connection": "keep-alive",
     "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-User": "?1",
+    "Cache-Control": "max-age=0",
+    "DNT": "1",
 }
 
 _TITLE_BRAND_CHECKS: list[tuple[str, str]] = [
@@ -69,7 +78,7 @@ _SOFT_404_PATTERNS = [
     r"\b404\b",
     r"\bpage not found\b",
     r"\boops\b",
-    r"\bthe page you(?:'|’)re looking for\b",
+    r"\bthe page you(?:'|')re looking for\b",
     r"\bseems to have wandered off\b",
     r"\bwe can help you find your way back\b",
     r"\bnot found\b",
@@ -292,12 +301,15 @@ def _parse_html(html: str, base_url: str) -> dict:
 
 
 def _scrape_single(url: str, attempt_user_agent_idx: int = 0) -> dict:
+    ua = USER_AGENTS[attempt_user_agent_idx % len(USER_AGENTS)]
     headers = {
         **BASE_HEADERS,
-        "User-Agent": USER_AGENTS[attempt_user_agent_idx % len(USER_AGENTS)],
+        "User-Agent": ua,
         "Referer": "https://www.google.com/",
     }
     session = requests.Session()
+    # Make the session look more like a real browser
+    session.max_redirects = 5
     try:
         response = session.get(
             url,
@@ -357,13 +369,28 @@ def _scrape_basic(url: str, domain: str = "") -> dict:
         status = result.get("status_code")
         last_error = error
 
+        # FIX: on 403 try all user agents before giving up — 
+        # previously it broke immediately, wasting the other 2 UA slots
         if status == 403:
-            logger.debug("Scraper: 403 on %s — not retrying (bot detection)", url)
-            break
+            if attempt < BASIC_MAX_RETRIES - 1:
+                logger.debug(
+                    "Scraper: 403 on %s (attempt %d/%d) — retrying with different user agent",
+                    url, attempt + 1, BASIC_MAX_RETRIES,
+                )
+                time.sleep(1)
+                continue
+            else:
+                logger.debug("Scraper: 403 on %s — all user agents exhausted", url)
+                break
+
         if "ssl" in error.lower():
             break
-        if isinstance(status, int) and 400 <= status < 500:
+        if isinstance(status, int) and 400 <= status < 500 and status != 403:
             break
+
+        # Small delay between retries to avoid rate limiting
+        if attempt < BASIC_MAX_RETRIES - 1:
+            time.sleep(0.5)
 
     return {
         "success": False,
