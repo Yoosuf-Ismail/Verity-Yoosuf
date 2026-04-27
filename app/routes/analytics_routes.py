@@ -33,7 +33,6 @@ def _normalise_verdict(verdict: str) -> str:
 _FLAGGED_VERDICTS = {"HIGH_RISK", "SUSPICIOUS"}
 
 # Legacy verdict strings that map to a flagged verdict (currently only HIGH RISK).
-# SAFE maps to VERY_LOW_RISK (not flagged) so it is excluded from this list.
 _LEGACY_FLAGGED_VERDICTS = ("HIGH RISK",)
 
 
@@ -65,16 +64,7 @@ def platform_stats():
 
 @analytics_bp.route("/analytics/recent", methods=["GET"])
 def recent_scans():
-    """
-    Returns the most recent scan results across all users.
-
-    BUG FIX: verdict field is now normalised before being returned.
-    Previously, legacy documents storing 'SAFE' or 'HIGH RISK' (with a space)
-    would be returned as-is, causing the frontend to receive inconsistent
-    verdict strings that didn't match the 4-tier display logic.
-    The normalised verdict is included as 'verdict' while the raw stored value
-    is preserved as 'verdict_raw' for debugging purposes.
-    """
+    """Returns the most recent scan results across all users."""
     try:
         db = get_db()
         if not db:
@@ -100,8 +90,6 @@ def recent_scans():
             scans.append({
                 "scan_id":        doc.id,
                 "domain":         data.get("domain"),
-                # Return the normalised verdict so the frontend always receives
-                # a consistent 4-tier value regardless of document age.
                 "verdict":        normalised,
                 "verdict_raw":    raw_verdict,
                 "score":          data.get("score"),
@@ -219,17 +207,10 @@ def flagged_scans():
     """
     Returns recent scans whose verdict is HIGH_RISK or SUSPICIOUS.
 
-    Uses server-side Firestore `where` filters for each flagged verdict,
-    then merges and sorts in Python. This is O(flagged_count) instead of
-    O(total_count).
-
-    Also sweeps for the legacy "HIGH RISK" (space variant) stored in older
-    documents. The legacy "SAFE" verdict is NOT included because it normalises
-    to VERY_LOW_RISK, which is not a flagged verdict.
-
-    BUG FIX: The verdict returned to the caller is now the normalised value
-    so the frontend always receives a consistent 4-tier string. The raw stored
-    value is preserved as verdict_raw for debugging.
+    FIX: Removed .order_by("timestamp") from Firestore queries — combining
+    .where() and .order_by() on different fields requires a composite index
+    which was causing the endpoint to error. Sorting is done in Python after
+    fetching, which is equivalent and index-free.
     """
     try:
         db = get_db()
@@ -245,19 +226,20 @@ def flagged_scans():
 
         scans: list[dict] = []
 
-        # Query each current flagged verdict separately
+        # Query each current flagged verdict separately.
+        # order_by removed — sorting done in Python below to avoid
+        # requiring a Firestore composite index on (verdict, timestamp).
         for verdict_value in ("HIGH_RISK", "SUSPICIOUS"):
             docs = (
                 db.collection("scan_results")
                 .where(filter=FieldFilter("verdict", "==", verdict_value))
-                .order_by("timestamp", direction="DESCENDING")
                 .limit(limit)
                 .stream()
             )
             for doc in docs:
-                data       = doc.to_dict() or {}
+                data        = doc.to_dict() or {}
                 raw_verdict = data.get("verdict", "")
-                normalised = _normalise_verdict(raw_verdict)
+                normalised  = _normalise_verdict(raw_verdict)
                 if normalised not in _FLAGGED_VERDICTS:
                     continue
                 scans.append({
@@ -271,7 +253,7 @@ def flagged_scans():
                     "matched_crisis": data.get("matched_crisis"),
                 })
 
-        # Sweep legacy variants that actually map to flagged verdicts.
+        # Sweep legacy "HIGH RISK" (space variant) stored in older documents.
         for legacy_verdict in _LEGACY_FLAGGED_VERDICTS:
             normalised = _normalise_verdict(legacy_verdict)
             if normalised not in _FLAGGED_VERDICTS:
@@ -279,12 +261,11 @@ def flagged_scans():
             docs = (
                 db.collection("scan_results")
                 .where(filter=FieldFilter("verdict", "==", legacy_verdict))
-                .order_by("timestamp", direction="DESCENDING")
                 .limit(limit)
                 .stream()
             )
             for doc in docs:
-                data = doc.to_dict() or {}
+                data        = doc.to_dict() or {}
                 raw_verdict = data.get("verdict", "")
                 scans.append({
                     "scan_id":        doc.id,
@@ -297,7 +278,7 @@ def flagged_scans():
                     "matched_crisis": data.get("matched_crisis"),
                 })
 
-        # Sort combined results by timestamp descending, then apply limit
+        # Sort all results by timestamp descending in Python, then apply limit
         scans.sort(key=lambda s: s.get("timestamp") or "", reverse=True)
         scans = scans[:limit]
 
