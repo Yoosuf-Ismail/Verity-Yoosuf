@@ -20,18 +20,6 @@ CONFIRMED_HIT_RISK = 75   # high enough that confirmed phishing → HIGH_RISK fl
 
 
 def check_blacklists(url: str) -> dict:
-    """
-    Checks a URL against PhishTank, Google Safe Browsing, and VirusTotal.
-
-    Speed improvement: all three sources now run CONCURRENTLY using a
-    ThreadPoolExecutor. Previously they ran sequentially — PhishTank first,
-    then (if no hit) Google SB, then VT. That could take up to 12s total.
-    Running them in parallel reduces wall time to ~max(2-4s) for any one source.
-
-    All three sources always run regardless of early hits, so:
-    - sources_skipped accurately reflects missing API keys only
-    - corroborating signals from multiple sources are always captured
-    """
     flags:           list[str] = []
     risk:            int       = 0
     sources_checked: list[str] = []
@@ -43,9 +31,10 @@ def check_blacklists(url: str) -> dict:
         return "PhishTank", _check_phishtank(url)
 
     def _run_google():
-        if not GOOGLE_API_KEY:
-            return "Google Safe Browsing", None  # None = skipped
-        return "Google Safe Browsing", _check_google_safe_browsing(url)
+        if GOOGLE_API_KEY:
+            logger.debug("Google Safe Browsing key configured (length=%d)", len(GOOGLE_API_KEY))
+        else:
+            logger.warning("GOOGLE_SAFE_BROWSING_KEY not set — Google Safe Browsing will be skipped")
 
     def _run_virustotal():
         if not VIRUSTOTAL_API_KEY:

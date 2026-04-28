@@ -11,7 +11,7 @@ logger = get_logger(__name__)
 # SSL is in the Phase B parallel pool alongside blacklist (which can take 4s).
 # A 10s SSL timeout meant SSL could hold up the entire Phase B pool.
 # 6s covers all legitimate sites (most respond in <2s) while cutting worst-case wait.
-SSL_SOCKET_TIMEOUT = 6
+SSL_SOCKET_TIMEOUT = 10
 
 
 def _get_ssl_weights() -> dict:
