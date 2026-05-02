@@ -53,8 +53,8 @@
       "conflict",
       "humanitarian"
     ],
-    "latitude": 48.3794,
-    "longitude": 31.1656,
+    "latitude": 50.4501,
+    "longitude": 30.5234,
     "donation_scam_count": 0
   },
   {
@@ -104,8 +104,8 @@
       "humanitarian",
       "displacement"
     ],
-    "latitude": 33.9391,
-    "longitude": 67.71,
+    "latitude": 34.5553,
+    "longitude": 69.2075,
     "donation_scam_count": 0
   },
   {
@@ -128,8 +128,8 @@
       "humanitarian",
       "displacement"
     ],
-    "latitude": 15.5527,
-    "longitude": 48.5164,
+    "latitude": 15.3694,
+    "longitude": 44.1910,
     "donation_scam_count": 0
   },
   {
@@ -179,8 +179,8 @@
       "humanitarian",
       "displacement"
     ],
-    "latitude": 14.0323,
-    "longitude": 38.759,
+    "latitude": 33.5138,
+    "longitude": 36.2765,
     "donation_scam_count": 0
   },
   {
@@ -202,8 +202,8 @@
       "hunger",
       "displacement"
     ],
-    "latitude": 5.1521,
-    "longitude": 46.1996,
+    "latitude": 2.0469,
+    "longitude": 45.3182,
     "donation_scam_count": 0
   },
   {
@@ -227,8 +227,8 @@
       "displacement",
       "humanitarian"
     ],
-    "latitude": 21.9162,
-    "longitude": 95.956,
+    "latitude": 16.8409,
+    "longitude": 96.1735,
     "donation_scam_count": 0
   }
 ]

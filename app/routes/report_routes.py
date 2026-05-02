@@ -14,7 +14,6 @@ from app.services.database_service import (
     report_exists_for_user,
     save_feedback,
     save_report,
-    upvote_report_by_id,
 )
 from app.utils.logger import get_logger
 
@@ -79,8 +78,7 @@ def _normalise_url(raw_url: str) -> str | None:
 def _sanitise_reasons(raw_reasons: list) -> list[str]:
     """
     Maps each submitted reason to a valid reason.
-    Invalid reasons are silently replaced with "Other" rather than rejected —
-    this is more robust for API clients and frontends that may evolve.
+    Invalid reasons are silently replaced with "Other" rather than rejected.
     """
     return [
         r if r in VALID_REASONS else "Other"
@@ -106,12 +104,10 @@ def submit_report():
     if not isinstance(reasons, list):
         return jsonify({"error": "reasons must be a list"}), 400
 
-    # Sanitise reasons — invalid entries become "Other" instead of being rejected
     cleaned_reasons = _sanitise_reasons(reasons)
     if not cleaned_reasons:
         return jsonify({"error": "at least one valid reason is required"}), 400
 
-    # Normalise and validate URL before storing or checking duplicates
     url = _normalise_url(str(data["url"]))
     if not url:
         return jsonify({"error": "Please provide a valid URL"}), 400
@@ -259,7 +255,12 @@ def list_reports():
 @report_bp.route("/reports/upvote", methods=["POST"])
 def upvote_report():
     """
-    Increments upvote count on a community report by 1.
+    Upvotes a community report by 1, preventing duplicate votes.
+
+    A vote record is written to community_votes with report_id + voter_id.
+    If a record already exists for this voter on this report, a 409 is returned.
+    Guest users share a single 'guest' voter bucket — they can upvote once
+    per report per session but cannot be individually tracked without an account.
 
     Request body (JSON):
         report_id (str, required): Firestore document ID of the report.
@@ -268,12 +269,56 @@ def upvote_report():
     if not data or "report_id" not in data:
         return jsonify({"error": "report_id is required"}), 400
 
-    success = upvote_report_by_id(data["report_id"])
-    if not success:
-        return jsonify({"error": "Could not upvote report"}), 500
+    report_id = data["report_id"]
+    voter_id  = _resolve_submitter_id()
 
-    logger.info("Report upvoted: report_id=%s", data["report_id"])
-    return jsonify({"message": "Upvoted successfully"}), 200
+    db = get_db()
+    if not db:
+        return jsonify({"error": "Database not connected"}), 503
+
+    try:
+        from google.cloud.firestore_v1.base_query import FieldFilter
+        from google.cloud.firestore_v1.transforms import Increment
+
+        # Check whether this voter has already upvoted this report
+        existing_votes = (
+            db.collection("community_votes")
+            .where(filter=FieldFilter("report_id", "==", report_id))
+            .where(filter=FieldFilter("voter_id",  "==", voter_id))
+            .limit(1)
+            .stream()
+        )
+
+        if any(True for _ in existing_votes):
+            return jsonify({"error": "You have already upvoted this report"}), 409
+
+        # Verify the report exists before writing anything
+        report_ref  = db.collection("community_reports").document(report_id)
+        report_snap = cast(DocumentSnapshot, report_ref.get())
+        if not report_snap.exists:
+            return jsonify({"error": f"Report {report_id} not found"}), 404
+
+        # Write the vote record first, then increment the counter.
+        # If the counter update fails the vote record still prevents re-voting,
+        # so the worst outcome is a missed increment rather than a double-vote.
+        db.collection("community_votes").add({
+            "report_id":  report_id,
+            "voter_id":   voter_id,
+            "timestamp":  datetime.now(timezone.utc).isoformat(),
+        })
+
+        report_ref.update({"upvotes": Increment(1)})
+
+        logger.info(
+            "Report upvoted: report_id=%s voter_id=%s",
+            report_id,
+            voter_id,
+        )
+        return jsonify({"message": "Upvoted successfully"}), 200
+
+    except Exception as exc:
+        logger.error("upvote_report error: %s", exc)
+        return jsonify({"error": "Could not upvote report"}), 500
 
 
 @report_bp.route("/feedback", methods=["POST"])

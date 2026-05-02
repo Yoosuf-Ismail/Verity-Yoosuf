@@ -7,6 +7,7 @@ from firebase_admin import firestore
 from google.cloud.firestore_v1 import Client, DocumentSnapshot, Query
 from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud.firestore_v1.transforms import Increment
+from datetime import datetime, timezone
 
 from app.utils.logger import get_logger
 
@@ -221,7 +222,7 @@ def report_exists_for_user(url: str, submitted_by: str) -> bool:
     try:
         docs = (
             db.collection("community_reports")
-            .where(filter=FieldFilter("url", "==", url))
+            .where(filter=FieldFilter("url",          "==", url))
             .where(filter=FieldFilter("submitted_by", "==", submitted_by))
             .limit(1)
             .stream()
@@ -229,6 +230,53 @@ def report_exists_for_user(url: str, submitted_by: str) -> bool:
         return any(True for _ in docs)
     except Exception as exc:
         logger.error("report_exists_for_user error: %s", exc)
+        return False
+
+
+def vote_exists_for_user(report_id: str, voter_id: str) -> bool:
+    """
+    Returns True if voter_id has already upvoted report_id.
+    Used by the upvote endpoint to prevent duplicate votes.
+    """
+    db = _require_db("vote_exists_for_user")
+    if not db:
+        return False
+    try:
+        docs = (
+            db.collection("community_votes")
+            .where(filter=FieldFilter("report_id", "==", report_id))
+            .where(filter=FieldFilter("voter_id",  "==", voter_id))
+            .limit(1)
+            .stream()
+        )
+        return any(True for _ in docs)
+    except Exception as exc:
+        logger.error("vote_exists_for_user error: %s", exc)
+        return False
+
+
+def save_vote(report_id: str, voter_id: str) -> bool:
+    """
+    Saves a community_votes document and increments the report's upvote counter.
+    Returns True on success, False on failure.
+    The vote document is written before the counter so the worst-case outcome
+    of a partial failure is a missed increment, not a double-vote.
+    """
+    db = _require_db("save_vote")
+    if not db:
+        return False
+    try:
+        db.collection("community_votes").add({
+            "report_id": report_id,
+            "voter_id":  voter_id,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        })
+        db.collection("community_reports").document(report_id).update({
+            "upvotes": Increment(1)
+        })
+        return True
+    except Exception as exc:
+        logger.error("save_vote error: %s", exc)
         return False
 
 
@@ -281,6 +329,10 @@ def get_reports_by_country(country_id: str) -> list[dict[str, Any]]:
 
 
 def upvote_report_by_id(report_id: str) -> bool:
+    """
+    Legacy helper — kept for backward compatibility.
+    New code should use save_vote() which also writes a community_votes record.
+    """
     db = _require_db("upvote_report_by_id")
     if not db:
         return False
