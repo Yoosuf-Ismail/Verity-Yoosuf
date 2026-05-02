@@ -14,9 +14,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 
 
-# ---------------------------------------------------------------------------
-# Existing datasets — unchanged from original
-# ---------------------------------------------------------------------------
 DATASETS = {
     "charities.json":              "charities",
     "charity_crisis_events.json":  "charity_crisis_events",
@@ -25,33 +22,6 @@ DATASETS = {
     "scam_wallets.json":           "scam_wallets",
     "crisis_events.json":          "crisis_events",
 }
-
-# ---------------------------------------------------------------------------
-# Config documents — each JSON file seeds ONE document into the "config"
-# collection. The file must contain a "document_id" field that becomes the
-# Firestore document ID. All other fields are stored as document fields.
-#
-# WHY SEPARATE FILES?
-# Following the same pattern as crisis_events.json, countries.json etc. —
-# each logical dataset lives in its own file in data/. This makes it easy to:
-#   - Review changes in version control (one file = one concern)
-#   - Update a single config without touching others
-#   - Add new config documents without modifying the seeding script
-#
-# These configs replace previously hardcoded lists in service files so that
-# admins can update detection rules (new TLDs, new scam phrases, new brands
-# being impersonated) without a code deployment.
-# ---------------------------------------------------------------------------
-CONFIG_FILES = [
-    "config_suspicious_tlds.json",
-    "config_title_brand_checks.json",
-    "config_urgency_phrases.json",
-    "config_transparency_terms.json",
-    "config_hosting_platforms.json",
-    "config_suspicious_registrars.json",
-    "config_suspicious_hosting_providers.json",
-]
-
 
 BOOLEAN_FIELDS = {
     "verified",
@@ -64,7 +34,6 @@ BOOLEAN_FIELDS = {
 }
 
 INTEGER_FIELDS = {
-    "registration_number",
     "donation_scam_count",
     "reported_count",
     "score",
@@ -92,8 +61,8 @@ ARRAY_FIELDS = {
 
 ID_FIELD_BY_COLLECTION = {
     "charities":              "charity_id",
-    "charity_crisis_events":  "id",
-    "charity_phones":         "id",
+    "charity_crisis_events":  "charity_crisis_id",
+    "charity_phones":         "phone_id",
     "countries":              "country_id",
     "user_accounts":          "user_id",
     "community_reports":      "report_id",
@@ -102,7 +71,7 @@ ID_FIELD_BY_COLLECTION = {
     "crisis_events":          "crisis_id",
     "community_votes":        "vote_id",
     "verified_scam_urls":     "url_id",
-    "new_crisis_events":      "id",
+    "new_crisis_events":      "new_crisis_id",
 }
 
 
@@ -184,15 +153,6 @@ def load_json(path: Path) -> list[dict[str, Any]]:
     return [clean_record(row) for row in data if isinstance(row, dict)]
 
 
-def load_json_object(path: Path) -> dict[str, Any]:
-    """Loads a JSON file that contains a single object (not a list)."""
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    if not isinstance(data, dict):
-        raise ValueError(f"{path.name} must contain a JSON object")
-    return data
-
-
 def load_excel(path: Path) -> list[dict[str, Any]]:
     wb = load_workbook(path, data_only=True)
     ws = wb.active
@@ -253,46 +213,6 @@ def seed_collection(collection_name: str, records: list[dict[str, Any]]) -> int:
     return inserted
 
 
-def seed_config_document(file_name: str) -> bool:
-    """
-    Seeds a single config document into the Firestore 'config' collection.
-
-    Config JSON files are single objects (not arrays) with a required
-    'document_id' field that becomes the Firestore document ID.
-    The 'document_id' field itself is stored in the document for traceability.
-
-    Returns True on success, False on failure.
-    """
-    path = DATA_DIR / file_name
-    if not path.exists():
-        logger.warning("Skipped missing config file: %s", path)
-        return False
-
-    try:
-        data = load_json_object(path)
-    except Exception as exc:
-        logger.error("Failed to load config file %s: %s", file_name, exc)
-        return False
-
-    document_id = data.get("document_id")
-    if not document_id:
-        logger.error(
-            "Config file %s is missing required 'document_id' field — skipping",
-            file_name,
-        )
-        return False
-
-    db = get_db()
-    if not db:
-        raise RuntimeError("Database not connected")
-
-    # Use set() with no merge so the document is fully replaced.
-    # This ensures deleted items are actually removed when the file is updated.
-    db.collection("config").document(str(document_id)).set(data)
-    logger.info("Seeded config/%s from %s", document_id, file_name)
-    return True
-
-
 def seed_one_file(file_name: str, collection_name: str) -> int:
     path = DATA_DIR / file_name
     if not path.exists():
@@ -321,27 +241,7 @@ def main() -> None:
             logger.error("Failed seeding %s -> %s: %s", file_name, collection_name, exc)
             print(f"  ✗ {file_name:40s} → {collection_name} (FAILED: {exc})")
 
-    print(f"\n── Seeding config documents ───────────────────────────────────")
-    config_ok = 0
-    for file_name in CONFIG_FILES:
-        try:
-            if seed_config_document(file_name):
-                doc_id = file_name.replace("config_", "").replace(".json", "")
-                print(f"  ✓ {file_name:40s} → config/{doc_id}")
-                config_ok += 1
-            else:
-                print(f"  ✗ {file_name:40s} → skipped (missing or invalid)")
-        except Exception as exc:
-            logger.error("Failed seeding config from %s: %s", file_name, exc)
-            print(f"  ✗ {file_name:40s} → FAILED: {exc}")
-
-    print(f"\nSeeding complete.")
-    print(f"  Data records : {total}")
-    print(f"  Config docs  : {config_ok}/{len(CONFIG_FILES)}")
-    print(
-        "\nConfig documents are cached for 1 hour in running services.\n"
-        "Restart the server or wait up to 1 hour for changes to take effect."
-    )
+    print(f"\nSeeding complete — {total} total records written to Firestore.")
 
 
 if __name__ == "__main__":
