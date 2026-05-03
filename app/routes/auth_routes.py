@@ -213,7 +213,7 @@ def register():
     if not data.get("username") or not data.get("password"):
         return jsonify({"error": "Username and password are required"}), 400
 
-    username = data["username"].strip().lower()
+    username = data["username"].strip()
     password = data["password"]
 
     # Username validation
@@ -254,7 +254,7 @@ def login():
     if not data.get("username") or not data.get("password"):
         return jsonify({"error": "Username and password are required"}), 400
 
-    username = data["username"].strip().lower()
+    username = data["username"].strip()
     user     = get_user_by_username(username)
 
     if not user or not _check_password(data["password"], user.get("password_hash", "")):
@@ -359,7 +359,7 @@ def update_account(**kwargs):
     updates: dict = {}
 
     if "username" in data:
-        new_name = data["username"].strip().lower()
+        new_name = data["username"].strip()
         error    = _validate_username(new_name)
         if error:
             return jsonify({"error": error}), 400
