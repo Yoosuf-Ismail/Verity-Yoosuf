@@ -7,6 +7,7 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# fallback list used when firestore is unavailable
 _FALLBACK_DOMAINS = [
     "unicef.org", "icrc.org", "ifrc.org", "msf.org",
     "oxfam.org", "redcross.org", "redcross.org.uk",
@@ -14,8 +15,11 @@ _FALLBACK_DOMAINS = [
     "rescue.org", "mercycorps.org", "worldvision.org",
 ]
 
+# cached at module level so we only hit firestore once per process
 _domain_cache: list[str] | None = None
 
+# single character substitutions used in homoglyph attacks
+# covers cyrillic lookalikes, greek letters, accented chars, and digit swaps
 _HOMOGLYPH_SINGLE: dict[str, str] = {
     "0": "o", "1": "l", "3": "e", "4": "a", "5": "s",
     "6": "g", "7": "t", "8": "b", "9": "g",
@@ -28,6 +32,7 @@ _HOMOGLYPH_SINGLE: dict[str, str] = {
     "ô": "o", "û": "u", "ç": "c",
 }
 
+# two-character sequences that visually resemble a single letter
 _HOMOGLYPH_BIGRAMS: list[tuple[str, str]] = [
     ("vv", "w"),
     ("rn", "m"),
@@ -35,19 +40,23 @@ _HOMOGLYPH_BIGRAMS: list[tuple[str, str]] = [
 
 
 def _normalise_homoglyphs(text: str) -> str:
+    # normalise unicode first so composed chars are broken into base form
     text = unicodedata.normalize("NFKC", text).lower()
+    # replace bigrams before single chars so we don't double-process
     for bigram, replacement in _HOMOGLYPH_BIGRAMS:
         text = text.replace(bigram, replacement)
     result = []
     for ch in text:
         result.append(_HOMOGLYPH_SINGLE.get(ch, ch))
     text = "".join(result)
+    # strip anything that isn't plain ascii so comparisons are consistent
     text = text.encode("ascii", errors="ignore").decode("ascii")
     return text
 
 
 def _get_trusted_domains() -> list[str]:
     global _domain_cache
+    # return early if we already loaded the list this process lifetime
     if _domain_cache is not None:
         return _domain_cache
 
@@ -66,17 +75,20 @@ def _get_trusted_domains() -> list[str]:
     except Exception as exc:
         logger.error("domain_similarity could not load from Firestore: %s", exc)
 
+    # fall back to the hardcoded list if firestore failed or returned nothing
     _domain_cache = _FALLBACK_DOMAINS
     return _domain_cache
 
 
 def invalidate_domain_cache() -> None:
+    # force a fresh firestore fetch on the next similarity check
     global _domain_cache
     _domain_cache = None
     logger.debug("domain_similarity cache invalidated")
 
 
 def _extract_sld(domain: str) -> str:
+    # returns the second-level domain, so "donate.unicef.org" becomes "unicef"
     clean = domain.replace("www.", "").lower()
     parts = clean.split(".")
     if len(parts) >= 2:
@@ -85,6 +97,7 @@ def _extract_sld(domain: str) -> str:
 
 
 def _is_exact_trusted_domain(domain_clean: str, trusted_domains: list[str]) -> str | None:
+    # returns the matched trusted domain if this is a direct hit, otherwise None
     for trusted in trusted_domains:
         trusted_clean = trusted.replace("www.", "").lower()
         if domain_clean == trusted_clean:
@@ -93,6 +106,8 @@ def _is_exact_trusted_domain(domain_clean: str, trusted_domains: list[str]) -> s
 
 
 def _is_subdomain_of_trusted(domain_clean: str, trusted_domains: list[str]) -> str | None:
+    # checks if this domain is a legitimate subdomain of a trusted charity
+    # shop.unicef.org should pass cleanly, not get flagged
     for trusted in trusted_domains:
         trusted_clean = trusted.replace("www.", "").lower()
         if domain_clean.endswith("." + trusted_clean):
@@ -101,6 +116,8 @@ def _is_subdomain_of_trusted(domain_clean: str, trusted_domains: list[str]) -> s
 
 
 def _is_subdomain_impersonation(domain_clean: str, trusted_domains: list[str]) -> str | None:
+    # detects when a scammer puts a real charity name as the subdomain
+    # pattern looks like: unicef.give-now.com or redcross.donate-here.net
     parts = domain_clean.split(".")
     if len(parts) <= 2:
         return None
@@ -112,6 +129,7 @@ def _is_subdomain_impersonation(domain_clean: str, trusted_domains: list[str]) -
         trusted_sld   = trusted_clean.split(".")[0] if "." in trusted_clean else trusted_clean
 
         for subdomain in subdomains:
+            # check both the raw subdomain and the homoglyph-normalised version
             if subdomain == trusted_sld:
                 return trusted_clean
             if _normalise_homoglyphs(subdomain) == _normalise_homoglyphs(trusted_sld):
@@ -121,22 +139,27 @@ def _is_subdomain_impersonation(domain_clean: str, trusted_domains: list[str]) -
 
 
 def _check_brand_embedding(domain_sld: str, trusted_domains: list[str]) -> tuple[str | None, str | None]:
+    # detects when a scammer wraps a real charity name with extra words
+    # something like "unicef-donate" or "help-redcross-fund" in the SLD
     sld_normalised = _normalise_homoglyphs(domain_sld)
 
     for trusted in trusted_domains:
         trusted_clean    = trusted.replace("www.", "").lower()
         trusted_sld      = _extract_sld(trusted_clean)
 
+        # skip very short brand names to avoid false positives on common words
         if len(trusted_sld) < 5:
             continue
 
         brand_normalised = _normalise_homoglyphs(trusted_sld)
 
-        # Exact SLD match is NOT embedding
+        # exact SLD match is not embedding, it gets caught earlier as an exact match
         if sld_normalised == brand_normalised:
             continue
 
         if brand_normalised in sld_normalised:
+            # require the brand to be bounded by a separator or start/end of string
+            # so "unicorn" doesn't falsely match "unic" from some short brand
             pattern = re.compile(
                 r"(?:^|[-_\d])" + re.escape(brand_normalised) + r"(?:[-_\d]|$)"
             )
@@ -147,35 +170,23 @@ def _check_brand_embedding(domain_sld: str, trusted_domains: list[str]) -> tuple
 
 
 def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> dict:
-    """
-    Compares the scanned domain against the list of known trusted charity
-    domains to detect impersonation, homoglyph attacks, and brand embedding.
-
-    FIX — skip similarity entirely for verified charities
-    -------------------------------------------------------
-    The previous code ran the similarity check unconditionally, which caused
-    real charity domains to be flagged against other real charities in the
-    trusted list.
-
-    Example: scanning redcross.org (not in the verified DB) produced:
-        similarity_percent = 100.0
-        best_match         = "redcross.lk"
-        flag: "Domain name closely matches redcross.lk but uses a different
-               web address — verify you have the correct site before donating"
-
-    This flag is factually wrong for redcross.org, which is the canonical
-    American Red Cross website.  The root cause is that redcross.lk (Sri Lanka
-    Red Cross) was in the verified charity list, and the two share the same
-    second-level domain ("redcross"), so fuzz.ratio() returns 100.
-
-    The fix: if is_verified_charity=True (set by scan_routes when
-    check_if_verified_charity() returns a match), return a clean "verified"
-    result immediately without running any similarity logic.  A domain that
-    is already confirmed in the verified charity database cannot be
-    impersonating itself.
-
-    Note: this parameter must be passed in from scan_routes.py.
-    """
+    # compares the scanned domain against known trusted charity domains to detect
+    # impersonation, homoglyph attacks, and brand embedding
+    #
+    # we skip similarity entirely for verified charities because running it
+    # unconditionally caused real charity domains to get flagged against other
+    # real charities in the trusted list
+    #
+    # example of the old bug: scanning redcross.org would produce
+    #   similarity_percent = 100.0, best_match = "redcross.lk"
+    #   flag: "Domain name closely matches redcross.lk but uses a different web address"
+    # this was wrong because redcross.org is the canonical american red cross site,
+    # and redcross.lk (sri lanka red cross) was also in the verified list, so
+    # fuzz.ratio() returned 100 on the shared "redcross" second-level domain
+    #
+    # fix: if is_verified_charity is True, return a clean result immediately
+    # without running any similarity logic — a domain already confirmed in the
+    # verified charity database cannot be impersonating itself
     if is_verified_charity:
         logger.debug(
             "domain_similarity: skipping for verified charity domain %s", domain
@@ -201,7 +212,7 @@ def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> d
 
     domain_clean = domain.replace("www.", "").lower()
 
-    # ── Exact match — this domain IS a trusted charity domain ─────────────────
+    # exact match means this domain is already a trusted charity domain
     exact_match = _is_exact_trusted_domain(domain_clean, trusted_domains)
     if exact_match:
         return {
@@ -212,7 +223,7 @@ def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> d
             "note":               f"Exact match with trusted charity domain {exact_match}",
         }
 
-    # ── Genuine subdomain of a trusted domain (e.g. shop.unicef.org) ──────────
+    # genuine subdomain of a trusted domain, like shop.unicef.org
     trusted_parent = _is_subdomain_of_trusted(domain_clean, trusted_domains)
     if trusted_parent:
         return {
@@ -223,7 +234,7 @@ def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> d
             "note":               f"Subdomain of trusted charity domain {trusted_parent}",
         }
 
-    # ── Subdomain impersonation (e.g. unicef.scamsite.com) ────────────────────
+    # subdomain impersonation, like unicef.scamsite.com
     impersonated = _is_subdomain_impersonation(domain_clean, trusted_domains)
     if impersonated:
         logger.warning(
@@ -250,11 +261,13 @@ def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> d
     homoglyph_match: str | None = None
 
     for trusted in trusted_domains:
-        trusted_clean        = trusted.replace("www.", "").lower()
-        trusted_sld          = _extract_sld(trusted_clean)
+        trusted_clean          = trusted.replace("www.", "").lower()
+        trusted_sld            = _extract_sld(trusted_clean)
         trusted_sld_normalised = _normalise_homoglyphs(trusted_sld)
 
-        # ── Homoglyph / digit-substitution attack ─────────────────────────────
+        # homoglyph or digit substitution attack
+        # the raw SLDs differ but normalise to the same string, which means
+        # someone swapped a letter for a lookalike character or digit
         if (
             domain_sld != trusted_sld
             and domain_sld_normalised == trusted_sld_normalised
@@ -269,6 +282,7 @@ def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> d
             )
             break
 
+        # standard fuzzy score used for typosquatting detection below
         score = fuzz.ratio(domain_sld, trusted_sld)
         if score > best_score:
             best_score = score
@@ -282,12 +296,12 @@ def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> d
             "flags": [
                 f"Character substitution attack detected: '{domain_sld}' impersonates "
                 f"'{_extract_sld(homoglyph_match)}' from {homoglyph_match} using visually "
-                f"similar characters or digit substitution (e.g. 0→o, 1→l)"
+                f"similar characters or digit substitution (0 for o, 1 for l, and so on)"
             ],
             "note": f"Homoglyph impersonation of {homoglyph_match}",
         }
 
-    # ── Brand embedding (e.g. unicef-donate.com) ──────────────────────────────
+    # brand embedding check, catches patterns like unicef-donate.com or help-redcross-fund.org
     embedded_brand, embedded_domain = _check_brand_embedding(domain_sld, trusted_domains)
     if embedded_brand:
         logger.warning(
@@ -311,7 +325,7 @@ def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> d
         domain, domain_sld, best_match, best_score,
     )
 
-    # ── High fuzzy similarity — likely typosquatting ───────────────────────────
+    # high fuzzy similarity, likely typosquatting with a one or two character difference
     if best_score >= 95:
         return {
             "similarity_percent": float(best_score),
@@ -324,6 +338,7 @@ def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> d
             "note": f"Same name as {best_match} but different domain",
         }
 
+    # still very close, worth flagging but lower confidence than the tier above
     if best_score >= 90:
         return {
             "similarity_percent": float(best_score),
@@ -336,6 +351,7 @@ def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> d
             "note": f"{round(best_score)}% similarity with {best_match}",
         }
 
+    # moderate similarity, could be coincidence but still worth surfacing
     if best_score >= 80:
         return {
             "similarity_percent": float(best_score),
@@ -348,6 +364,7 @@ def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> d
             "note": f"{round(best_score)}% similarity with {best_match}",
         }
 
+    # nothing suspicious found, return clean result with the best score we saw
     return {
         "similarity_percent": float(best_score),
         "best_match":         best_match,
