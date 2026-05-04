@@ -10,17 +10,8 @@ logger = get_logger(__name__)
 analytics_bp = Blueprint("analytics", __name__)
 
 
+# Convert verdicts into a consistent uppercase underscore format and handle legacy values
 def _normalise_verdict(verdict: str) -> str:
-    """
-    Normalises verdict strings to their canonical underscore form.
-
-    Legacy mappings
-    ---------------
-    'HIGH RISK'  → 'HIGH_RISK'
-    'SAFE'       → 'VERY_LOW_RISK'  (old 2-tier system used SAFE)
-
-    New 4-tier verdicts pass through unchanged.
-    """
     if not verdict:
         return ""
     v = verdict.replace(" ", "_").upper()
@@ -29,13 +20,14 @@ def _normalise_verdict(verdict: str) -> str:
     return v
 
 
-# Verdicts that warrant an operator alert / appear in the flagged feed.
+# Verdicts that are considered flagged and need attention
 _FLAGGED_VERDICTS = {"HIGH_RISK", "SUSPICIOUS"}
 
-# Legacy verdict strings that map to a flagged verdict (currently only HIGH RISK).
+# Older verdict format that should still be treated as flagged
 _LEGACY_FLAGGED_VERDICTS = ("HIGH RISK",)
 
 
+# Validate and clamp the limit parameter within an allowed range
 def _parse_limit(raw_value: str | None, default: int = 10, minimum: int = 1, maximum: int = 50) -> int:
     try:
         value = int(raw_value) if raw_value is not None else default
@@ -45,8 +37,8 @@ def _parse_limit(raw_value: str | None, default: int = 10, minimum: int = 1, max
 
 
 @analytics_bp.route("/analytics/stats", methods=["GET"])
+# Return overall platform statistics for dashboard display
 def platform_stats():
-    """Returns aggregate scan statistics for the platform dashboard."""
     try:
         stats = get_platform_stats()
         return jsonify(stats), 200
@@ -63,8 +55,8 @@ def platform_stats():
 
 
 @analytics_bp.route("/analytics/recent", methods=["GET"])
+# Return the most recent scans across all users
 def recent_scans():
-    """Returns the most recent scan results across all users."""
     try:
         db = get_db()
         if not db:
@@ -105,8 +97,8 @@ def recent_scans():
 
 
 @analytics_bp.route("/analytics/crisis-stats", methods=["GET"])
+# Return scam counts grouped by crisis events
 def crisis_stats():
-    """Returns scam detection counts grouped by crisis event."""
     try:
         db = get_db()
         if not db:
@@ -125,6 +117,7 @@ def crisis_stats():
                 "status":              data.get("status", ""),
             })
 
+        # Sort crises by highest scam count first
         crises.sort(key=lambda x: x["donation_scam_count"], reverse=True)
         return jsonify({"crises": crises, "count": len(crises)}), 200
 
@@ -134,8 +127,8 @@ def crisis_stats():
 
 
 @analytics_bp.route("/analytics/top-flags", methods=["GET"])
+# Return the most common risk flags across all scans
 def top_flags():
-    """Returns the most common risk flags raised across all scans."""
     try:
         db = get_db()
         if not db:
@@ -161,11 +154,8 @@ def top_flags():
 
 
 @analytics_bp.route("/analytics/verdict-breakdown", methods=["GET"])
+# Return counts for each verdict category after normalisation
 def verdict_breakdown():
-    """
-    Returns a count of scans per verdict tier, normalised across legacy and
-    current verdict strings.
-    """
     try:
         db = get_db()
         if not db:
@@ -203,15 +193,8 @@ def verdict_breakdown():
 
 
 @analytics_bp.route("/analytics/flagged-scans", methods=["GET"])
+# Return recent scans marked as high risk or suspicious
 def flagged_scans():
-    """
-    Returns recent scans whose verdict is HIGH_RISK or SUSPICIOUS.
-
-    FIX: Removed .order_by("timestamp") from Firestore queries — combining
-    .where() and .order_by() on different fields requires a composite index
-    which was causing the endpoint to error. Sorting is done in Python after
-    fetching, which is equivalent and index-free.
-    """
     try:
         db = get_db()
         if not db:
@@ -226,9 +209,7 @@ def flagged_scans():
 
         scans: list[dict] = []
 
-        # Query each current flagged verdict separately.
-        # order_by removed — sorting done in Python below to avoid
-        # requiring a Firestore composite index on (verdict, timestamp).
+        # Fetch scans separately for each flagged verdict type
         for verdict_value in ("HIGH_RISK", "SUSPICIOUS"):
             docs = (
                 db.collection("scan_results")
@@ -253,7 +234,7 @@ def flagged_scans():
                     "matched_crisis": data.get("matched_crisis"),
                 })
 
-        # Sweep legacy "HIGH RISK" (space variant) stored in older documents.
+        # Include legacy verdict format stored in older records
         for legacy_verdict in _LEGACY_FLAGGED_VERDICTS:
             normalised = _normalise_verdict(legacy_verdict)
             if normalised not in _FLAGGED_VERDICTS:
@@ -278,7 +259,7 @@ def flagged_scans():
                     "matched_crisis": data.get("matched_crisis"),
                 })
 
-        # Sort all results by timestamp descending in Python, then apply limit
+        # Sort results by timestamp in descending order and apply limit
         scans.sort(key=lambda s: s.get("timestamp") or "", reverse=True)
         scans = scans[:limit]
 
