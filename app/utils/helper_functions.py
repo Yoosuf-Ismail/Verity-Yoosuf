@@ -9,7 +9,7 @@ logger = get_logger(__name__)
 
 
 def safe_run(func: Callable, *args, default: Any = None, label: str = "", **kwargs) -> Any:
-    """Calls a function and catches all exceptions, returning a safe default."""
+    # wraps a function call and returns the default if anything goes wrong
     try:
         return func(*args, **kwargs)
     except Exception as exc:
@@ -22,20 +22,9 @@ def retry(
     delay: float = 1.0,
     exceptions: tuple[type[BaseException], ...] = (Exception,),
 ) -> Callable:
-    """
-    Decorator that retries a function up to `times` attempts on failure.
+    # retries a function up to `times` attempts, waiting `delay` seconds between each
 
-    Parameters
-    ----------
-    times      : number of total attempts (default 3)
-    delay      : seconds to wait between attempts (default 1.0)
-    exceptions : tuple of exception *classes* to catch (default (Exception,))
-
-    Raises
-    ------
-    TypeError  : if `exceptions` is not a non-empty tuple of exception classes
-    """
-    # ── Validate `exceptions` at decoration time ──────────────────────────────
+    # validate at decoration time so misconfiguration fails loudly on startup
     if not isinstance(exceptions, tuple) or len(exceptions) == 0:
         raise TypeError(
             f"retry(): `exceptions` must be a non-empty tuple of exception classes, "
@@ -43,9 +32,7 @@ def retry(
         )
 
     for item in exceptions:
-        # Use a plain isinstance check on `type` first, then issubclass.
-        # This avoids the Pylance "bool | Unknown" narrowing issue that arises
-        # when issubclass is called directly on an unnarrowed `Any`-typed item.
+        # isinstance check on type before issubclass to avoid pylance narrowing issues
         if not isinstance(item, type):
             raise TypeError(
                 f"retry(): every item in `exceptions` must be an exception class, "
@@ -57,7 +44,6 @@ def retry(
                 f"got {item!r}"
             )
 
-    # ── Build the decorator ───────────────────────────────────────────────────
     def decorator(func: Callable) -> Callable:
         @functools.wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -80,7 +66,7 @@ def retry(
             )
             if last_exc is not None:
                 raise last_exc
-            # Should never reach here, but satisfies type-checkers
+            # should never reach here but satisfies type checkers
             raise RuntimeError(f"retry(): {func.__name__} failed after {times} attempts")
 
         return wrapper
@@ -89,7 +75,7 @@ def retry(
 
 
 def sanitise_text(text: str, max_length: int = 50_000) -> str:
-    """Strips control characters and truncates text before analysis."""
+    # strips control characters and truncates before passing text to analysis modules
     if not text:
         return ""
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
@@ -97,12 +83,12 @@ def sanitise_text(text: str, max_length: int = 50_000) -> str:
 
 
 def clamp(value: int | float, minimum: int | float, maximum: int | float) -> int | float:
-    """Clamps a numeric value between minimum and maximum bounds."""
+    # keeps a value within bounds, used to cap risk scores before they hit the response
     return max(minimum, min(maximum, value))
 
 
 def mask_sensitive(text: str) -> str:
-    """Masks API keys, wallet addresses and emails in log output."""
+    # redacts api keys, wallet addresses, and emails from log output
     text = re.sub(r"[a-fA-F0-9]{32,}", lambda m: m.group()[:6] + "***", text)
     text = re.sub(r"[\w.+-]+@[\w-]+\.[a-zA-Z]{2,}", "***@***.***", text)
     return text
