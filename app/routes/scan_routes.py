@@ -243,10 +243,7 @@ def _build_crypto_details(crypto_result: dict) -> dict:
 
 
 def _build_ml_details(ml_result: dict, ml_reasoning_hints: list[str]) -> dict:
-    """
-    Builds the ML display block without mutating ml_result.
-    Returns a dict with ai_prediction (enriched), ml_label, ml_confidence.
-    """
+    # builds the ml display block without mutating ml_result
     if not isinstance(ml_result, dict):
         return {
             "ai_prediction": {"label": "unknown", "label_raw": None,
@@ -282,9 +279,8 @@ def scan_url():
     url          = validation["url"]
     clean_domain = _clean_domain_for_lookup(domain)
 
-    # Phase A: domain, SSL, blacklist, similarity run concurrently.
-    # Similarity is intentionally NOT started here — it needs verified_charity
-    # which requires a DB lookup that is fast enough to do synchronously.
+    # phase A: domain, ssl, blacklist, and scraper all run at the same time
+    # similarity is kicked off after this block because it needs the verified charity lookup first
     with ThreadPoolExecutor(max_workers=4) as executor:
         f_scrape    = executor.submit(
             lambda: safe_run(
@@ -312,19 +308,16 @@ def scan_url():
         ssl_result       = f_ssl.result()
         blacklist_result = f_blacklist.result()
 
-    # Verified charity check — must happen BEFORE similarity so we can
-    # pass is_verified_charity=True to skip misleading similarity flags.
+    # verified charity check must happen before similarity so we can pass the flag in
     verified_charity = safe_run(check_if_verified_charity, clean_domain, default=None)
     is_verified      = bool(verified_charity)
 
-    # FIX: pass is_verified_charity so check_domain_similarity can skip
-    # the comparison entirely for confirmed charity domains.  Previously
-    # redcross.org would score 5 pts because fuzz matched it against
-    # redcross.lk (both in the trusted list, same SLD).
+    # passing is_verified_charity so similarity skips the check for confirmed charity domains
+    # without this, redcross.org would pick up 5 pts by fuzzy matching against redcross.lk
     similarity_result = safe_run(
         check_domain_similarity,
         domain,
-        is_verified,          # ← NEW parameter
+        is_verified,          # new parameter
         default=_default,
     )
 
@@ -371,7 +364,7 @@ def scan_url():
         urgency_result  = {"risk_contribution": 0, "flags": []}
         ml_result       = {"label": "unknown", "confidence": 0.0}
 
-    # Build ML display block WITHOUT mutating ml_result
+    # build ml display block without touching ml_result directly
     ml_details = _build_ml_details(ml_result, ml_reasoning_hints)
 
     crisis_result = safe_run(
@@ -400,7 +393,7 @@ def scan_url():
 
     scan_status, scan_complete, warning_codes = _derive_scan_status(module_statuses)
 
-    # calculate_risk_score now returns ml_suppressed_reason alongside score/verdict
+    # calculate_risk_score returns ml_suppressed_reason alongside score and verdict
     risk = calculate_risk_score(
         ssl=ssl_result, domain=domain_result, crypto=crypto_result,
         urgency=urgency_result, url=validation, blacklist=blacklist_result,
@@ -436,8 +429,8 @@ def scan_url():
     similarity_details = _build_similarity_details(similarity_result)
     crypto_details     = _build_crypto_details(crypto_result)
 
-    # ml_suppressed_reason from risk_scoring — None when ML score was applied,
-    # a human-readable string when the ML flag was suppressed.
+    # ml_suppressed_reason is None when the ml score was applied normally,
+    # or a readable string explaining why it was held back
     ml_suppressed_reason: str | None = risk.get("ml_suppressed_reason")
     ml_suppressed = ml_suppressed_reason is not None and ml_details["ml_label"] not in ("unknown", "legit")
 
@@ -447,53 +440,49 @@ def scan_url():
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "user_id": user_id,
 
-        # ── Verdict ───────────────────────────────────────────────────────────
+        # verdict
         "score":               risk["score"],
         "verdict":             risk["verdict"],
         "verdict_message":     verdict_message,
         "user_report_warning": user_report_warning,
         "confidence":          confidence,
 
-        # ── Flags & notes ─────────────────────────────────────────────────────
+        # flags and cross module notes
         "flags":              risk["flags"],
         "cross_module_notes": risk.get("cross_module_notes", []),
 
-        # ── Per-module score breakdown ────────────────────────────────────────
+        # per module score breakdown
         "breakdown":          risk["breakdown"],
 
-        # ── Module health ─────────────────────────────────────────────────────
+        # module health
         "module_statuses":    module_statuses,
         "scan_status":        scan_status,
         "warning_codes":      warning_codes,
 
-        # ── Crisis ────────────────────────────────────────────────────────────
+        # crisis match info
         "matched_crisis":     matched_crisis_name,
         "matched_crisis_id":  matched_crisis_id,
 
-        # ── Charity ───────────────────────────────────────────────────────────
+        # charity verification
         "is_verified_charity": is_verified,
         "verified_charities":  verified_charities_list,
 
-        # ── Surfaced display fields ───────────────────────────────────────────
+        # surfaced display fields
         "ssl_issuer":            ssl_details["ssl_issuer"],
         "cert_age_days":         ssl_details["cert_age_days"],
         "similarity_percent":    similarity_details["similarity_percent"],
         "similarity_best_match": similarity_details["best_match"],
         "wallet_count":          crypto_details["wallet_count"],
 
-        # ── ML display fields ─────────────────────────────────────────────────
-        # ml_label / ml_confidence: the raw prediction from RoBERTa.
-        # ml_suppressed:        True when the model flagged the domain but the
-        #                       score was held at 0 due to no corroborating signals.
-        # ml_suppressed_reason: Human-readable explanation of why the ML score
-        #                       was not applied — shown in the UI so users are
-        #                       not alarmed by ml_label="scam" + score=0.
+        # ml_label and ml_confidence are the raw roberta prediction
+        # ml_suppressed is true when the model flagged the domain but no other signals backed it up
+        # ml_suppressed_reason is shown in the ui so users aren't confused by scam label + score 0
         "ml_label":             ml_details["ml_label"],
         "ml_confidence":        ml_details["ml_confidence"],
         "ml_suppressed":        ml_suppressed,
         "ml_suppressed_reason": ml_suppressed_reason,
 
-        # ── Nested details ────────────────────────────────────────────────────
+        # nested detail blocks
         "details": {
             "ai_prediction":   ml_details["ai_prediction"],
             "pages_scraped":   scrape_result.get("pages_scraped", 0),
