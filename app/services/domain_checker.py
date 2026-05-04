@@ -90,12 +90,8 @@ def _get_hosted_subdomain_part(domain: str, platform: str) -> str:
 
 
 def _score_hosted_platform_keywords(domain: str, platform: str) -> tuple[int, list[str]]:
-    """
-    Stronger analysis for hosted-platform charity/fraud-style subdomains.
-    Example patterns:
-    donate-gaza-relief.pages.dev
-    official-redcross-help.wixsite.com
-    """
+    # scores the subdomain part of hosted platform domains for charity/fraud style keywords
+    # e.g. donate-gaza-relief.pages.dev or official-redcross-help.wixsite.com
     subdomain_part = _get_hosted_subdomain_part(domain, platform).strip(".").lower()
     if not subdomain_part:
         return 0, []
@@ -547,24 +543,24 @@ def check_domain(domain: str) -> dict:
 
     all_flags: list[str] = []
 
-    # domain_data flags — always a list[str] from our own functions
+    # domain_data flags are always list[str] from our own functions
     domain_flags = domain_data.get("flags", [])
     if isinstance(domain_flags, list):
         all_flags.extend(domain_flags)
 
-    # abuse_result flags
+    # abuseipdb flags
     if abuse_result.get("checked"):
         abuse_flags = abuse_result.get("flags", [])
         if isinstance(abuse_flags, list):
             all_flags.extend(abuse_flags)
 
-    # ipinfo_result flags
+    # ipinfo flags
     if ipinfo_result.get("checked"):
         ipinfo_flags = ipinfo_result.get("flags", [])
         if isinstance(ipinfo_flags, list):
             all_flags.extend(ipinfo_flags)
 
-    # greynoise_result flags
+    # greynoise flags
     if greynoise_result.get("checked"):
         greynoise_flags = greynoise_result.get("flags", [])
         if isinstance(greynoise_flags, list):
