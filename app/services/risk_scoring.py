@@ -6,6 +6,7 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# path is relative to this file so it works regardless of where the app is launched from
 _WEIGHTS_PATH = os.path.join(
     os.path.dirname(__file__), "..", "..", "scoring_weights.json"
 )
@@ -13,6 +14,7 @@ _weights: dict = {}
 
 
 def _load_weights() -> dict:
+    # only load from disk once, then keep in memory for the rest of the process
     global _weights
     if _weights:
         return _weights
@@ -32,6 +34,7 @@ def _load_weights() -> dict:
 
 
 def _default_weights() -> dict:
+    # these are the fallback values used when the json file is missing or unreadable
     return {
         "thresholds": {
             "high_risk":     80,
@@ -64,11 +67,13 @@ def _default_weights() -> dict:
 
 
 def reload_weights() -> None:
+    # clears the cache so the next call to _load_weights picks up changes from disk
     global _weights
     _weights = {}
 
 
 def get_thresholds() -> tuple[int, int, int, int]:
+    # returns the four verdict thresholds in order: high_risk, suspicious, low_risk, very_low_risk
     w = _load_weights()
     t = w.get("thresholds", {})
     return (
@@ -80,6 +85,7 @@ def get_thresholds() -> tuple[int, int, int, int]:
 
 
 def _safe_get(d: dict | None, key: str, default):
+    # avoids KeyError and AttributeError when a module result is None or missing a key
     if not d:
         return default
     return d.get(key, default)
@@ -93,12 +99,16 @@ def _apply_similarity_second_signal_guard(
     urgency: dict | None,
     domain: dict | None,
 ) -> tuple[int, str | None]:
+    # similarity alone is not enough to push the score up significantly
+    # if no other module independently flagged the domain, we cap it at 5
     if sim_percent < 80:
         return similarity_score, None
 
+    # high-confidence impersonation hits (score 20+) are always kept as-is
     if similarity_score >= 20:
         return similarity_score, None
 
+    # count how many other modules found something suspicious
     other_red_flags = 0
     if _safe_get(blacklist, "is_blacklisted", False):
         other_red_flags += 1
@@ -109,6 +119,7 @@ def _apply_similarity_second_signal_guard(
     if _safe_get(domain, "risk_contribution", 0) >= 15:
         other_red_flags += 1
 
+    # no corroborating signals, reduce to a minor flag only
     if other_red_flags == 0 and similarity_score > 5:
         return 5, (
             f"Similarity score reduced ({similarity_score}→5 pts): "
@@ -119,6 +130,7 @@ def _apply_similarity_second_signal_guard(
 
 
 def _has_donation_signals(payment_signals: dict | None) -> bool:
+    # helper to check whether the page was detected as a donation or payment page
     if not isinstance(payment_signals, dict):
         return False
     return bool(payment_signals.get("has_donation_signals"))
@@ -129,6 +141,9 @@ def _apply_compound_risk_penalties(
     module_results: dict,
     scan_complete: bool,
 ) -> tuple[int, list[str]]:
+    # applies extra score penalties when multiple weak signals appear together
+    # a single suspicious signal might be a false positive, but two or three together
+    # is much harder to explain innocently
     penalties: list[str] = []
     extra = 0
 
@@ -150,6 +165,7 @@ def _apply_compound_risk_penalties(
     page_anomaly_type  = page_anomaly.get("anomaly_type")
     page_anomaly_risk  = int(page_anomaly.get("risk_contribution", 0) or 0)
 
+    # unverifiable ownership plus no org info is a strong combined signal
     if rdap_failed and no_org_info:
         extra += 12
         penalties.append(
@@ -157,6 +173,7 @@ def _apply_compound_risk_penalties(
             "no organisational information found on this page"
         )
 
+    # crisis keyword + unverifiable registration + suspicious url is a classic fraud pattern
     if crisis_match and rdap_failed and url_risk > 0:
         extra += 10
         penalties.append(
@@ -164,6 +181,7 @@ def _apply_compound_risk_penalties(
             "suspicious URL characteristics — consistent with opportunistic fraud"
         )
 
+    # if the page won't load but the domain already looks suspicious, that's a red flag
     if scrape_failed and (suspicious_tld or url_risk >= 18):
         extra += 8
         penalties.append(
@@ -171,6 +189,7 @@ def _apply_compound_risk_penalties(
             "characteristics — legitimate sites are publicly accessible"
         )
 
+    # domains registered right after a crisis breaks are a known scam tactic
     if new_domain and crisis_match and not rdap_failed:
         extra += 8
         penalties.append(
@@ -178,6 +197,7 @@ def _apply_compound_risk_penalties(
             f"an active crisis — opportunistic registration is a fraud indicator"
         )
 
+    # asking for donations with almost no org presence is suspicious
     if donation_page and weak_org_info and not is_verified_charity:
         extra += 8
         penalties.append(
@@ -185,6 +205,7 @@ def _apply_compound_risk_penalties(
             "weak organisational evidence was found"
         )
 
+    # asking for donations with zero org presence is even more suspicious
     if donation_page and no_org_info and not is_verified_charity:
         extra += 12
         penalties.append(
@@ -192,6 +213,7 @@ def _apply_compound_risk_penalties(
             "but no verifiable organisational information was found"
         )
 
+    # fresh cert on a donation page with no org info suggests a newly spun-up scam site
     if donation_page and no_org_info and ssl_age is not None and ssl_age < 30 and not is_verified_charity:
         extra += 8
         penalties.append(
@@ -199,6 +221,7 @@ def _apply_compound_risk_penalties(
             f"and a certificate issued only {ssl_age} days ago"
         )
 
+    # a broken page that still asks for donations is a major red flag
     if donation_page and page_anomaly_type == "soft_404":
         extra += 6
         penalties.append(
@@ -206,6 +229,7 @@ def _apply_compound_risk_penalties(
             "but the content resembles a broken or missing page"
         )
 
+    # broken page content combined with no org info compounds uncertainty
     if page_anomaly_risk > 0 and no_org_info:
         extra += 4
         penalties.append(
@@ -213,6 +237,7 @@ def _apply_compound_risk_penalties(
             "missing organisational details"
         )
 
+    # if scraping failed entirely we raise the score to reflect how much we couldn't check
     if not scan_complete and scrape_failed:
         extra += 10
         penalties.append(
@@ -231,6 +256,7 @@ def _apply_cross_module_adjustments(
     ssl_score: int,
     urgency_score: int,
 ) -> tuple[int, list[str]]:
+    # reads thresholds from weights so they can be tuned without touching code
     w = _load_weights().get("cross_module", {})
     ssl_dampening_threshold  = w.get("ssl_dampening_domain_age_days", 365)
     established_age_thresh   = w.get("established_site_domain_age_days", 1095)
@@ -241,8 +267,10 @@ def _apply_cross_module_adjustments(
     adjustments: list[str] = []
     domain_age   = domain.get("domain_age_days")
     domain_flags = domain.get("flags", [])
+    # domain_clean means no flags were raised by the domain module
     domain_clean = len(domain_flags) == 0
 
+    # if the domain is over a year old, a recently renewed ssl cert is much less suspicious
     if (
         domain_age is not None
         and domain_age >= ssl_dampening_threshold
@@ -264,6 +292,9 @@ def _apply_cross_module_adjustments(
     org             = org_info or {}
     is_impersonation = org.get("impersonation_flag", False)
 
+    # give a small score reduction to long-running domains with clean registration history
+    # we don't apply this if impersonation was detected, since impersonators sometimes
+    # use old domains to appear more trustworthy
     if not is_impersonation and domain_age is not None and domain_clean:
         if raw_score >= 10:
             if domain_age >= very_established_age_thresh:
@@ -279,6 +310,8 @@ def _apply_cross_module_adjustments(
                     f"domain is {domain_age // 365} years old with clean registration history"
                 )
 
+    # urgency language on an established domain is much less meaningful because
+    # legitimate humanitarian organisations naturally use urgent appeals
     if (
         not is_impersonation
         and domain_age is not None
@@ -306,6 +339,7 @@ def calculate_confidence(
     is_verified_charity: object,
     scan_complete: bool,
 ) -> str:
+    # pull the key module statuses we care about for confidence calculation
     scraper_ok   = module_statuses.get("scraper", {}).get("status") == "ok"
     domain_ok    = module_statuses.get("domain", {}).get("status") == "ok"
     blacklist_ok = module_statuses.get("blacklist", {}).get("status") == "ok"
@@ -315,25 +349,33 @@ def calculate_confidence(
         if module_statuses.get(m, {}).get("status") == "skipped"
     )
 
+    # if we couldn't scrape the page and multiple text-based modules were skipped,
+    # we have very little to go on so confidence is low
     if not scraper_ok and skipped_text >= 2:
         return "low"
+    # too many failures or missing domain data means we can't trust the score
     if failed_count >= 3 or not domain_ok:
         return "low"
     if not scan_complete:
         return "low"
+    # one failure is survivable but still dents confidence
     if failed_count >= 1:
         return "medium"
 
     blacklist_status = module_statuses.get("blacklist", {})
+    # a blacklist hit is definitive, no need to hedge
     if blacklist_status.get("is_blacklisted") or blacklist_status.get("risk_contribution", 0) >= 75:
         return "high"
 
+    # verified charities with a clean score are the clearest possible result
     if is_verified_charity and score == 0:
         return "high"
 
+    # high score backed by multiple flags and a successful scrape is reliable
     if score >= 50 and len(flags) >= 3 and scraper_ok:
         return "high"
 
+    # low score with all key modules passing cleanly is also reliable
     if score < 20 and domain_ok and blacklist_ok and scraper_ok:
         return "high"
 
@@ -348,27 +390,20 @@ def _score_ml(
     title: dict | None = None,
     is_verified_charity: bool = False,
 ) -> tuple[int, str | None]:
-    """
-    Converts the RoBERTa ML result into a (score, suppression_reason) tuple.
-
-    Returns (0, reason_string) when the ML flag is suppressed so that
-    scan_routes can surface ml_suppressed=True and ml_suppressed_reason
-    in the scan document, letting the frontend explain why ml_label="scam"
-    but the score contribution is 0.
-
-    Changes from previous version:
-    - Returns a tuple (score, suppression_reason) instead of just an int.
-      scan_routes unpacks this and stores both values in the document.
-    - Reads ml.get("label") directly — "label_normalised" was dead code
-      because roberta_service never emits that key.
-    - Guards on ml.get("error") instead of ml.get("status") because at
-      scoring time the raw ml_result dict has no "status" key yet
-      (module_statuses is assembled after scoring).
-    - "label_1" removed from positive_labels — roberta_service._resolve_label()
-      always normalises this to "scam" before it reaches this function.
-    - "unknown" moved into negative_labels explicitly so it always returns 0
-      with a clear suppression reason.
-    """
+    # converts the roberta ml result into a (score, suppression_reason) tuple
+    # returns (0, reason_string) when the ml flag is suppressed so scan_routes
+    # can surface ml_suppressed=True and ml_suppressed_reason in the document,
+    # letting the frontend explain why ml_label="scam" but score contribution is 0
+    #
+    # changes from the previous version:
+    # - returns a tuple (score, suppression_reason) instead of just an int
+    # - reads ml.get("label") directly since "label_normalised" was dead code,
+    #   roberta_service never emits that key
+    # - guards on ml.get("error") instead of ml.get("status") because at scoring
+    #   time the raw ml_result dict has no "status" key yet
+    # - "label_1" removed from positive_labels because roberta_service._resolve_label()
+    #   always normalises this to "scam" before it reaches here
+    # - "unknown" moved into negative_labels so it always returns 0 with a clear reason
     if not ml or not isinstance(ml, dict):
         return 0, "ML result unavailable"
 
@@ -381,7 +416,8 @@ def _score_ml(
     negative_labels = {"legit", "safe", "benign", "genuine", "real", "normal", "ham", "unknown"}
 
     if label in negative_labels:
-        return 0, None  # No suppression — model says safe
+        # model says the page looks safe, no suppression needed
+        return 0, None
 
     if label not in positive_labels:
         return 0, f"ML label '{label}' not recognised"
@@ -391,12 +427,14 @@ def _score_ml(
     except (ValueError, TypeError):
         confidence = 0.0
 
+    # verified charities are exempt from ml scoring to avoid false alarms
     if is_verified_charity:
         return 0, "ML signal suppressed — domain is a verified charity"
 
-    # Count corroborating signals from other modules.
-    # ML alone is not sufficient to raise the score — it requires at least
-    # one other module to independently flag the same domain.
+    # ml alone is not enough to raise the score — it needs at least one other
+    # module to independently flag the same domain before we count it
+    # this is because the model detects scam-style language that also appears
+    # on legitimate charity sites, so it has a high false positive rate in isolation
     corroborating_signals = 0
 
     if isinstance(blacklist, dict) and blacklist.get("is_blacklisted"):
@@ -420,6 +458,7 @@ def _score_ml(
             f"sites. Additional evidence is required before contributing to the score."
         )
 
+    # one corroborating signal: apply a small score only if confidence is high enough
     if corroborating_signals == 1:
         if confidence >= 0.90:
             return 4, None
@@ -427,7 +466,7 @@ def _score_ml(
             return 2, None
         return 0, f"ML flagged as '{label}' but confidence ({round(confidence * 100)}%) below threshold with only 1 corroborating signal"
 
-    # 2+ corroborating signals
+    # two or more corroborating signals: apply a larger score scaled to confidence
     if confidence >= 0.90:
         return 8, None
     if confidence >= 0.75:
@@ -458,6 +497,7 @@ def calculate_risk_score(
     threshold_high, threshold_suspicious, threshold_low, _ = get_thresholds()
 
     def _contrib(d: dict | None) -> int:
+        # returns 0 for any module that failed or was skipped so it doesn't affect the score
         if not isinstance(d, dict):
             return 0
         if d.get("status") in ("failed", "skipped"):
@@ -477,6 +517,7 @@ def calculate_risk_score(
     crisis_score       = _contrib(crisis)
     page_anomaly_score = _contrib(page_anomaly)
 
+    # title impersonation uses its own cap from the weights file
     title_score = 0
     title_flags: list[str] = []
     if isinstance(title, dict) and title.get("risk_contribution", 0) > 0:
@@ -484,7 +525,7 @@ def calculate_risk_score(
         title_score = min(title_cap, int(title.get("risk_contribution", 0)))
         title_flags = title.get("flags", [])
 
-    # _score_ml now returns (score, suppression_reason)
+    # _score_ml returns (score, suppression_reason), unpack both
     ml_score, ml_suppressed_reason = _score_ml(
         ml,
         blacklist=blacklist,
@@ -501,6 +542,7 @@ def calculate_risk_score(
     except (ValueError, TypeError):
         sim_percent = 0.0
 
+    # guard against similarity inflating the score without backup from other modules
     similarity_score, second_signal_note = _apply_similarity_second_signal_guard(
         int(raw_similarity_score),
         sim_percent,
@@ -510,6 +552,7 @@ def calculate_risk_score(
         domain,
     )
 
+    # sum all module contributions into a raw score before adjustments
     raw_score = (
         ssl_score
         + domain_score
@@ -525,6 +568,7 @@ def calculate_risk_score(
         + page_anomaly_score
     )
 
+    # pass module results into compound penalty check as a flat dict
     module_results_for_compound = {
         "domain":             domain or {},
         "ssl":                ssl or {},
@@ -543,6 +587,7 @@ def calculate_risk_score(
     )
     raw_score += compound_extra
 
+    # cross-module adjustments can reduce the score for established sites
     adjusted_score, cross_module_notes = _apply_cross_module_adjustments(
         raw_score,
         ssl,
@@ -552,12 +597,14 @@ def calculate_risk_score(
         urgency_score,
     )
 
+    # collect all notes from every stage into one list
     all_notes = compound_notes + cross_module_notes
     if second_signal_note:
         all_notes.append(second_signal_note)
 
     final_score = min(100, max(0, adjusted_score))
 
+    # if the url is confirmed phishing by a security database, force the score to high risk
     is_confirmed_phishing = _safe_get(blacklist, "is_blacklisted", False)
     if is_confirmed_phishing and final_score < threshold_high:
         all_notes.append(
@@ -575,6 +622,7 @@ def calculate_risk_score(
     else:
         verdict = "VERY_LOW_RISK"
 
+    # collect flags from every module into a single flat list for the response
     all_flags: list[str] = []
     for module in (ssl, domain, crypto, urgency, url, blacklist, org_info, crisis, page_anomaly):
         if isinstance(module, dict):
@@ -587,6 +635,7 @@ def calculate_risk_score(
             all_flags.extend(sim_flags)
     all_flags.extend(title_flags)
 
+    # surface a warning if the ml model couldn't produce a meaningful label
     if isinstance(ml, dict) and str(ml.get("label", "")).lower() == "unknown":
         all_flags.append("Content analysis unavailable — result may be incomplete")
 
@@ -603,8 +652,7 @@ def calculate_risk_score(
         "verdict_message":      verdict_messages[verdict],
         "flags":                all_flags,
         "cross_module_notes":   all_notes,
-        # ml_suppressed_reason is passed back so scan_routes can include it
-        # in the scan document as ml_suppressed / ml_suppressed_reason
+        # ml_suppressed_reason is passed back so scan_routes can store it in the document
         "ml_suppressed_reason": ml_suppressed_reason,
         "breakdown": {
             "ssl":          ssl_score,
