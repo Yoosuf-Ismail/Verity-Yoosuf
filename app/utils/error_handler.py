@@ -91,8 +91,8 @@ def register_error_handlers(app: Flask) -> None:
 
     @app.errorhandler(Exception)
     def unhandled_exception(error):
-        #Catches any exception not caught by the above handlers.
-        #This is the safety net that prevents any stack trace from ever reaching the user.
+        # Catches any exception not caught by the above handlers.
+        # This prevents any stack trace from reaching the user.
     
         logger.error(
             "Unhandled exception: %s", error, exc_info=True

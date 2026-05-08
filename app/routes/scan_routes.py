@@ -1,7 +1,13 @@
+# These imports are used to run modules parallely and record scan time in UTC.
+
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
+# Flask tools for creating scan API routes, reading requests, and returning JSON responses.
+
 from flask import Blueprint, jsonify, request
+
+# These comamnds import all the detection modules used to analyse each submitted donation URL.
 
 from app.middleware.rate_limiter import rate_limit
 from app.routes.auth_routes import require_auth, _get_token_from_request, _decode_token
@@ -22,15 +28,16 @@ from app.services.ssl_checker import check_ssl
 from app.services.urgency_analyzer import analyze_urgency
 from app.services.url_validator import validate_url
 from app.services.web_scanner import scrape_webpage
-
 from app.services import roberta_service
-
 from app.utils.helper_functions import safe_run
 from app.utils.logger import get_logger
+
+# This creates a logger for the file and defines the scan blueprint for scan-related API routes.
 
 logger = get_logger(__name__)
 scan_bp = Blueprint("scan", __name__)
 
+# These are centralised error codes that are used when a scan module fails, times out, or is skipped.
 
 class ErrorCode:
     SCRAPE_FAILED      = "SCRAPE_FAILED"
@@ -40,10 +47,13 @@ class ErrorCode:
     BLACKLIST_TIMEOUT  = "BLACKLIST_TIMEOUT"
     SSL_UNREACHABLE    = "SSL_UNREACHABLE"
 
+# The function is used to mark a module result as successful and attaches a standard health status.
 
 def _module_ok(result: dict) -> dict:
     return {"status": "ok", "error_code": None, "error_message": None, **result}
 
+# The function creates a safe fallback result when a scan module fails.
+# This prevents one failed check from crashing the entire scan.
 
 def _module_failed(error_code: str, error_message: str, risk_contribution: int = 0) -> dict:
     return {
@@ -54,6 +64,8 @@ def _module_failed(error_code: str, error_message: str, risk_contribution: int =
         "flags":             [],
     }
 
+# This function converts a raw module output into a consistent format.
+# This allows the system to tell whether each check passed, failed, timed out, or was skipped.
 
 def _classify_module_result(name: str, result: dict) -> dict:
     if result is None:

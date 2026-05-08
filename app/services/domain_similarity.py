@@ -172,21 +172,7 @@ def _check_brand_embedding(domain_sld: str, trusted_domains: list[str]) -> tuple
 def check_domain_similarity(domain: str, is_verified_charity: bool = False) -> dict:
     # compares the scanned domain against known trusted charity domains to detect
     # impersonation, homoglyph attacks, and brand embedding
-    #
-    # we skip similarity entirely for verified charities because running it
-    # unconditionally caused real charity domains to get flagged against other
-    # real charities in the trusted list
-    #
-    # example of the old bug: scanning redcross.org would produce
-    #   similarity_percent = 100.0, best_match = "redcross.lk"
-    #   flag: "Domain name closely matches redcross.lk but uses a different web address"
-    # this was wrong because redcross.org is the canonical american red cross site,
-    # and redcross.lk (sri lanka red cross) was also in the verified list, so
-    # fuzz.ratio() returned 100 on the shared "redcross" second-level domain
-    #
-    # fix: if is_verified_charity is True, return a clean result immediately
-    # without running any similarity logic — a domain already confirmed in the
-    # verified charity database cannot be impersonating itself
+    
     if is_verified_charity:
         logger.debug(
             "domain_similarity: skipping for verified charity domain %s", domain

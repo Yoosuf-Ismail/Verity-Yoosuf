@@ -52,7 +52,6 @@ def promote_user(**kwargs):
     if not user_id:
         return jsonify({"error": "user_id is required"}), 400
 
-    # BUG FIX: verify target user exists before attempting promotion
     target_user = get_user_by_id(user_id)
     if not target_user:
         return jsonify({"error": f"User {user_id} not found"}), 404

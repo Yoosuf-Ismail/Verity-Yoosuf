@@ -6,95 +6,71 @@ from typing import Any
 @dataclass
 class ScanResult:
 
-    # ── Core identity ─────────────────────────────────────────────────────────
+    # Core identity
     url: str
     domain: str
 
-    # ── Verdict ───────────────────────────────────────────────────────────────
+    # Verdict 
     score: int
     verdict: str
     verdict_message: str
     confidence: str
 
-    # ── Risk detail ───────────────────────────────────────────────────────────
+    # Risk detail
     flags: list[str] = field(default_factory=list)
     breakdown: dict[str, int] = field(default_factory=dict)
 
-    # ── Ownership ─────────────────────────────────────────────────────────────
+    # Ownership
     user_id: str = "guest"
     timestamp: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
 
-    # ── Scan metadata ─────────────────────────────────────────────────────────
+    # Scan metadata
     scan_id: str | None = None
     scan_status: str = "complete"
     warning_codes: list[str] = field(default_factory=list)
     cross_module_notes: list[str] = field(default_factory=list)
     user_report_warning: str | None = None
 
-    # ── Crisis context ────────────────────────────────────────────────────────
+    # Crisis context
     matched_crisis: str | None = None
     matched_crisis_id: str | None = None
 
-    # ── Charity context ───────────────────────────────────────────────────────
+    # Charity context
     is_verified_charity: Any = None
     show_charities: bool = False
     charity_context: str = "none"
     verified_charities: list[dict] = field(default_factory=list)
 
-    # ── Display helpers ───────────────────────────────────────────────────────
+    # Display helpers
     disclaimer: str = ""
     page_title: str = ""
     scrape_error: str | None = None
 
-    # ── Nested detail block ───────────────────────────────────────────────────
+    # Nested detail block
     details: dict = field(default_factory=dict)
 
-    # ── Surfaced SSL fields (previously buried in ssl_result) ─────────────────
-    # ssl_issuer: the Certificate Authority that issued the cert, e.g.
-    #   "Let's Encrypt", "DigiCert Inc", "Google Trust Services".
-    #   Shown in the SSL card sub-line so users see who issued the cert,
-    #   not just whether it's valid.
     ssl_issuer: str | None = None
 
     # cert_age_days: how many days ago the certificate was issued.
-    #   A cert issued 2 days ago on a charity domain is a strong signal
-    #   the site was just created.  Previously only used for scoring;
-    #   now surfaced so the frontend can display "Cert 2d old".
+    # A cert issued 2 days ago on a charity domain is a strong signal the site was just created. 
     cert_age_days: int | None = None
 
-    # ── Surfaced similarity fields (previously buried in similarity_result) ───
-    # similarity_percent: 0–100 fuzzy match against the nearest trusted charity
-    #   domain. Previously the frontend only had risk_contribution (a score),
-    #   with no way to show "85% match". Now surfaced directly.
+    # similarity_percent: 0–100 fuzzy match against the nearest trusted charity domain.
     similarity_percent: float = 0.0
 
     # similarity_best_match: the domain that produced the highest similarity
-    #   score, e.g. "unicef.org". Lets the frontend say "Similar to unicef.org"
-    #   instead of a generic flag string.
+    # score, e.g. "unicef.org". Lets the frontend say "Similar to unicef.org" instead of a generic flag string.
     similarity_best_match: str | None = None
 
-    # ── Surfaced crypto fields (previously buried in crypto_result) ───────────
     # wallet_count: number of cryptocurrency wallet addresses found on the page.
-    #   Previously the frontend could only show "NONE" or a generic flag;
-    #   now it can show "2 wallets" with the count from the backend.
     wallet_count: int = 0
-
-    # ─────────────────────────────────────────────────────────────────────────
 
     @staticmethod
     def from_dict(data: dict) -> "ScanResult":
-        """
-        Creates a ScanResult from a raw Firestore document dictionary.
+        # Creates a ScanResult from a raw Firestore document dictionary.
 
-        Normalises the legacy "SAFE" verdict to "VERY_LOW_RISK" on read so
-        callers never encounter the old 2-tier string.
-
-        Also reads the five new surfaced fields.  Defaults are safe: None /
-        0.0 / 0 so documents written before the scan_routes update (which
-        won't have these keys) still deserialise cleanly.
-        """
         raw_verdict = data.get("verdict", "VERY_LOW_RISK")
         if raw_verdict == "SAFE":
             raw_verdict = "VERY_LOW_RISK"
@@ -125,7 +101,6 @@ class ScanResult:
             page_title=data.get("page_title", ""),
             scrape_error=data.get("scrape_error"),
             details=data.get("details", {}),
-            # ── New surfaced fields ──────────────────────────────────────────
             ssl_issuer=data.get("ssl_issuer"),
             cert_age_days=data.get("cert_age_days"),
             similarity_percent=float(data.get("similarity_percent") or 0.0),
@@ -134,12 +109,8 @@ class ScanResult:
         )
 
     def to_dict(self) -> dict:
-        """
-        Serialises this ScanResult to a plain dictionary for Firestore storage.
+        # Serialises this ScanResult to a plain dictionary for Firestore storage.
 
-        All five new fields are included so a read-modify-write cycle never
-        drops them from the stored document.
-        """
         return {
             "url":                  self.url,
             "domain":               self.domain,
@@ -166,7 +137,6 @@ class ScanResult:
             "page_title":           self.page_title,
             "scrape_error":         self.scrape_error,
             "details":              self.details,
-            # ── New surfaced fields ──────────────────────────────────────────
             "ssl_issuer":           self.ssl_issuer,
             "cert_age_days":        self.cert_age_days,
             "similarity_percent":   self.similarity_percent,

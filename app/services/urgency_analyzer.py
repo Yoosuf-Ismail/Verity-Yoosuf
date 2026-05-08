@@ -23,7 +23,6 @@ def _load_model():
     return _model
 
 
-# "donate now" removed — standard CTA button on legitimate charity sites.
 URGENCY_PHRASES = [
     "act now",
     "urgent",
@@ -72,13 +71,8 @@ URGENCY_MIN_PHRASES = 2
 
 
 def _phrase_analysis(text: str, suppress_urgency: bool = False) -> dict:
-    """
-    Rule-based phrase detection.
+    # Rule-based phrase detection.
 
-    Payment-pressure detection has been removed completely because standard
-    donation/payment wording on legitimate charity websites was causing
-    persistent false positives.
-    """
     text_lower = text.lower()
     flags: list[str] = []
     categories_hit: dict = {}
@@ -187,9 +181,8 @@ def analyze_urgency(text: str, suppress_urgency: bool = False) -> dict:
     """
     Analyses page text for scam-style urgency, emotional manipulation,
     and false legitimacy claims.
-
-    Payment-pressure detection has been removed completely from this module.
     """
+    
     if not text:
         return {
             "urgency_score": 0,

@@ -11,9 +11,6 @@ roberta_detector = None
 
 class RobertaScamDetector:
     def __init__(self, model_path: Optional[str] = None):
-        """
-        Loads RoBERTa scam detection model into memory.
-        """
 
         if model_path is None:
             base_dir = os.path.dirname(
@@ -42,10 +39,6 @@ class RobertaScamDetector:
             1: "LABEL_1",
         }
 
-        # 🔥 IMPORTANT: Adjust AFTER testing your model
-        # Based on your issue:
-        # LABEL_0 is likely LEGIT
-        # LABEL_1 is likely SCAM
         self.fallback_binary_label_map = {
             "label_0": "legit",
             "label_1": "scam",
@@ -53,7 +46,7 @@ class RobertaScamDetector:
 
         print(f"RoBERTa loaded successfully on {self.device.upper()}!")
 
-    # ---------------------------------------------------------
+   
 
     @staticmethod
     def _normalise_label(raw_label: str) -> str:
@@ -79,13 +72,8 @@ class RobertaScamDetector:
 
         return "unknown"
 
-    # ---------------------------------------------------------
 
     def _resolve_label(self, prediction_index: int) -> tuple[str, str]:
-        """
-        Returns:
-        (raw_label, normalised_label)
-        """
 
         raw_label = str(self.label_map.get(prediction_index, f"LABEL_{prediction_index}"))
 
@@ -99,15 +87,12 @@ class RobertaScamDetector:
         if fallback:
             return raw_label, fallback
 
-        # 🚨 SAFE DEFAULT: UNKNOWN (NOT legit!)
         return raw_label, "unknown"
 
-    # ---------------------------------------------------------
 
     def predict(self, text: str) -> dict:
-        """
-        Runs ML prediction safely
-        """
+        # Runs ML prediction safely
+   
 
         if not text or not text.strip():
             return {
@@ -140,12 +125,9 @@ class RobertaScamDetector:
         }
 
 
-# ---------------------------------------------------------
-
 def init_roberta():
-    """
-    Initialize model once at Flask startup
-    """
+    # Initialize model once at Flask startup
+
     global roberta_detector
 
     if roberta_detector is None:

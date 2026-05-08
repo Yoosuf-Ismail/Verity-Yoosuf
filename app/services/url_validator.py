@@ -45,16 +45,7 @@ _LOCALE_MIMIC_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Brand-impersonation keywords in subdomains of hosted platforms — two tiers.
-#
-# HIGH-RISK (+12): Specific brand names or actions that essentially only appear
-# in phishing contexts on free hosting platforms. "ledger.pages.dev" has no
-# legitimate reason to exist. These get the full +12 penalty.
-#
-# MEDIUM-RISK (+6): Generic words that are suspicious in combination with a
-# hosted platform but have legitimate uses (a small charity might host a
-# "help" page on wix, an org might have a "support" subdomain). Half penalty.
-# The +6 + locale-mimic check can still reach +14, which is meaningful.
+# Brand-impersonation keywords in subdomains of hosted platforms 
 _PLATFORM_SUBDOMAIN_HIGH_RISK_KEYWORDS = [
     'ledger', 'metamask', 'coinbase', 'binance', 'trezor',
     'wallet', 'login', 'signin', 'verify', 'secure',
@@ -265,7 +256,7 @@ def validate_url(url: str) -> dict:
             risk += SCORE_PORT
             flags.append(f'URL uses non-standard port: {parsed.port}')
 
-        # ── Hosted platform subdomain analysis ────────────────────────────────
+        # Hosted platform subdomain analysis
         platform_risk, platform_flags = _check_hosted_platform_subdomain(hostname)
         if platform_risk > 0:
             risk += platform_risk

@@ -13,19 +13,12 @@ _request_log: dict[str, deque] = defaultdict(deque)
 DEFAULT_LIMIT:  int = 60
 DEFAULT_WINDOW: int = 3600
 
-# Prune stale keys from _request_log every N requests to prevent memory leak.
-# A "stale" key is one whose entire deque of timestamps is older than the window.
-# Without pruning, _request_log grows unboundedly — one entry per unique
-# (endpoint, user) pair seen since startup, even for one-time callers.
 _PRUNE_EVERY_N_CALLS: int = 500
 _call_counter:        int = 0
 
 
 def _prune_stale_keys(window: int) -> None:
-    """
-    Removes keys from _request_log whose last request was older than `window`
-    seconds ago. Called periodically to bound memory growth.
-    """
+    # Removes keys from _request_log whose last request was older than `window` seconds ago.
     cutoff = time.time() - window
     stale  = [k for k, q in _request_log.items() if not q or q[-1] < cutoff]
     for k in stale:
@@ -35,17 +28,8 @@ def _prune_stale_keys(window: int) -> None:
 
 
 def _resolve_rate_limit_identity() -> str:
-    """
-    Resolves the caller identity for rate limiting.
+    # Resolves the caller identity for rate limiting.
 
-    Priority order:
-    1. JWT token user_id — cannot be spoofed via the request body
-    2. request.remote_addr — fallback for unauthenticated requests
-    3. "unknown" — last resort
-
-    The old approach read user_id from the request body, which allowed any
-    client to claim any identity and thus exhaust or bypass another user's bucket.
-    """
     try:
         from app.routes.auth_routes import _get_token_from_request, _decode_token
         token = _get_token_from_request()

@@ -20,19 +20,8 @@ RISK_LEVEL_MULTIPLIERS = {
 
 
 def check_crypto_wallets(text: str) -> dict:
-    """
-    Scans page text for cryptocurrency wallet addresses and checks them
-    against the known scam wallet database.
+    # Scans page text for cryptocurrency wallet addresses and checks them against the known scam wallet database.
 
-    Unverified wallet penalty raised from 15 → 20
-    ----------------------------------------------
-    Legitimate charities almost never display raw cryptocurrency wallet
-    addresses on their homepage for retail donations. The few that do
-    (e.g. for large institutional crypto gifts) route through platforms
-    like The Giving Block, not raw wallet addresses on a webpage.
-    An unverified wallet on a charity donation page is a strong signal.
-    Raising from 15 to 20 better reflects this reality.
-    """
     if not text:
         return {"wallets_found": [], "known_scam": False, "risk_contribution": 0, "flags": []}
 
@@ -94,8 +83,6 @@ def check_crypto_wallets(text: str) -> dict:
             )
 
     if not known_scam:
-        # Raised from 15 → 20: raw crypto wallet addresses on charity donation
-        # pages are very rarely legitimate for retail donors.
         risk = 20
         flags.append(
             f"Unverified cryptocurrency wallet found on this page "

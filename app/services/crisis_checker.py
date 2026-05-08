@@ -43,26 +43,8 @@ def check_crisis_timeline(
     domain: str,
     registered_date: str | None = None,
 ) -> dict[str, Any]:
-    """
-    Checks whether a domain was registered after a crisis event started.
+    # Checks whether a domain was registered after a crisis event started.
 
-    BUG FIX: date_unknown penalty reduced from 15 → 8
-    --------------------------------------------------
-    When registered_date is None (RDAP failed), the previous code applied a
-    +15 penalty for any domain matching a crisis keyword.
-
-    Problem: RDAP failure already contributes +8 from domain_checker.
-    Combined: +8 (RDAP failed) + +15 (crisis date unknown) = +23 pts.
-    This pushed any crisis-keyword domain with RDAP failure into LOW_RISK
-    with zero actual evidence of fraud — just two data-availability failures.
-
-    Example: a real charity "gazachildren.org" whose RDAP happened to time out
-    would score 23 pts from these two signals alone, appearing LOW_RISK to users.
-
-    Fixed: date_unknown = 8 pts. Combined with RDAP failure = 8 + 8 = 16 pts,
-    which stays in VERY_LOW_RISK (threshold: 20). A genuine red flag requires
-    additional positive signals from other modules to cross the threshold.
-    """
     domain_lower  = domain.lower().replace("www.", "").split(":")[0]
     crisis_events = _get_crisis_data()
 
@@ -92,9 +74,7 @@ def check_crisis_timeline(
     crisis_start_str = str(matched_event.get("start_date", ""))
 
     if not registered_date:
-        # RDAP failed — we cannot determine timing.
-        # Use reduced penalty (8 not 15) to avoid stacking with the RDAP failure
-        # penalty already applied by domain_checker (+8).
+        # RDAP failed
         return {
             "matched_crisis":    crisis_name,
             "matched_crisis_id": matched_crisis,

@@ -23,10 +23,6 @@ def _normalise_verdict(verdict: str) -> str:
 # Verdicts that are considered flagged and need attention
 _FLAGGED_VERDICTS = {"HIGH_RISK", "SUSPICIOUS"}
 
-# Older verdict format that should still be treated as flagged
-_LEGACY_FLAGGED_VERDICTS = ("HIGH RISK",)
-
-
 # Validate and clamp the limit parameter within an allowed range
 def _parse_limit(raw_value: str | None, default: int = 10, minimum: int = 1, maximum: int = 50) -> int:
     try:

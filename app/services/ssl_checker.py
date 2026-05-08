@@ -7,11 +7,8 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-# Reduced from 10 → 6 seconds.
-# SSL is in the Phase B parallel pool alongside blacklist (which can take 4s).
-# A 10s SSL timeout meant SSL could hold up the entire Phase B pool.
-# 6s covers all legitimate sites (most respond in <2s) while cutting worst-case wait.
-SSL_SOCKET_TIMEOUT = 10
+
+SSL_SOCKET_TIMEOUT = 6
 
 
 def _get_ssl_weights() -> dict:
@@ -55,10 +52,8 @@ def _extract_issuer(cert: dict) -> str:
 
 
 def check_ssl(domain: str) -> dict:
-    """
-    Checks SSL certificate validity, age, issuer, and domain match.
-    Socket timeout reduced from 10s to 6s to avoid holding up Phase B parallel pool.
-    """
+    # Checks SSL certificate validity, age, issuer, and domain match.
+  
     w = _get_ssl_weights()
 
     SCORE_NO_CERT         = w.get("no_certificate",         20)

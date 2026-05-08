@@ -24,34 +24,30 @@ auth_bp = Blueprint("auth", __name__)
 JWT_SECRET      = os.getenv("JWT_SECRET", "change-this-secret-in-production")
 JWT_ALGORITHM   = "HS256"
 # Default to 30 days so a logged-in user never gets unexpectedly signed out.
-# The /user/refresh endpoint allows the frontend to extend the session
-# silently before expiry, implementing a sliding-window pattern.
 JWT_EXPIRY_DAYS = int(os.getenv("JWT_EXPIRY_DAYS", "30"))
 USE_COOKIE_AUTH = os.getenv("USE_COOKIE_AUTH", "true").lower() == "true"
 
 _JWT_EXPIRY_SECONDS = JWT_EXPIRY_DAYS * 86400
 
-# ── Validation constants ──────────────────────────────────────────────────────
+# Validation constants
 
 # Username: 5–30 characters, letters/digits/underscores/hyphens only.
-# Minimum raised from 3 → 5: a 3-character username gives almost no
-# identity signal and is trivially guessable / typo-prone.
 USERNAME_MIN_LEN = 5
 USERNAME_MAX_LEN = 30
 _USERNAME_RE     = re.compile(r"^[a-zA-Z0-9_\-]+$")
 
 # Password requirements (applied at registration and password change):
-#   • At least 12 characters
-#   • At least one uppercase letter  (A-Z)
-#   • At least one lowercase letter  (a-z)
-#   • At least one digit             (0-9)
-#   • At least one special character (!@#$%^&*()_+-=[]{}|;':",.<>?/`~\\)
+# At least 12 characters
+# At least one uppercase letter  (A-Z)
+# At least one lowercase letter  (a-z)
+# At least one digit             (0-9)
+# At least one special character (!@#$%^&*()_+-=[]{}|;':",.<>?/`~\\)
 PASSWORD_MIN_LEN = 12
 _SPECIAL_CHARS   = r"!@#$%^&*()\-_=+\[\]{}|;:'\",.<>?/`~\\"
 
 
 def _validate_username(username: str) -> str | None:
-    """Returns an error message string, or None if valid."""
+    #Returns an error message string, or None if valid.
     if len(username) < USERNAME_MIN_LEN:
         return f"Username must be at least {USERNAME_MIN_LEN} characters"
     if len(username) > USERNAME_MAX_LEN:
@@ -65,7 +61,7 @@ def _validate_password(password: str) -> str | None:
     """
     Returns an error message string, or None if the password meets all rules.
 
-    Rules (all must be satisfied):
+    Rules:
       1. Minimum 12 characters
       2. At least one uppercase letter
       3. At least one lowercase letter
@@ -85,7 +81,7 @@ def _validate_password(password: str) -> str | None:
     return None
 
 
-# ── Password hashing ──────────────────────────────────────────────────────────
+# Password hashing
 
 def _hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
@@ -126,15 +122,11 @@ def _check_password(password: str, stored_hash: str) -> bool:
     return False
 
 
-# ── Token utilities ───────────────────────────────────────────────────────────
+# Token utilities
 
 def _generate_token(user_id: str, username: str, role: str) -> tuple[str, datetime]:
-    """
-    Issues a JWT valid for JWT_EXPIRY_DAYS days and returns (token, expiry).
+    # Issues a JWT valid for JWT_EXPIRY_DAYS days and returns (token, expiry)
 
-    Returning the expiry datetime lets callers embed expires_at / expires_in
-    in the response without the client having to decode the JWT itself.
-    """
     now    = datetime.now(timezone.utc)
     expiry = now + timedelta(days=JWT_EXPIRY_DAYS)
     payload = {
@@ -176,7 +168,7 @@ def _set_auth_cookie(response, token: str) -> None:
     )
 
 
-# ── Auth decorator ────────────────────────────────────────────────────────────
+# Auth decorator
 
 def require_auth(f):
     from functools import wraps
@@ -205,7 +197,7 @@ def require_auth(f):
     return wrapper
 
 
-# ── Routes ────────────────────────────────────────────────────────────────────
+# Routes
 
 @auth_bp.route("/user/register", methods=["POST"])
 def register():
@@ -276,8 +268,6 @@ def login():
         "user_id":    user["id"],
         "username":   username,
         "role":       role,
-        # Expiry info lets the frontend schedule a silent refresh before
-        # the token actually expires, implementing sliding-window sessions.
         "expires_at": expiry.isoformat(),
         "expires_in": _JWT_EXPIRY_SECONDS,
     }
@@ -293,17 +283,9 @@ def login():
 
 @auth_bp.route("/user/refresh", methods=["POST"])
 def refresh_token():
-    """
-    Sliding-session token refresh.
-
-    Issues a fresh JWT with a new expiry window, effectively keeping
-    the user logged in as long as they call this endpoint before their
-    current token expires (the frontend should call it ~24 h before
-    expiry, e.g. on app startup when expires_at is within 24 h).
-
-    The old token is validated first — an already-expired token cannot
-    be refreshed (the user must log in again).
-    """
+    # Issues a fresh JWT with a new expiry window,  keeping the user logged in as long as they call this endpoint before their
+    #current token expires 
+    
     token = _get_token_from_request()
     if not token:
         return jsonify({"error": "No token provided"}), 401

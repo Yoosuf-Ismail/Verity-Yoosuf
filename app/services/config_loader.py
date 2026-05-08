@@ -117,11 +117,6 @@ def _get(filename: str) -> Any:
 
 
 def _as_list(data: Any) -> list:
-    """
-    Supports either:
-    1. {"items": [...]}
-    2. [...]
-    """
     if isinstance(data, list):
         return data
     if isinstance(data, dict):

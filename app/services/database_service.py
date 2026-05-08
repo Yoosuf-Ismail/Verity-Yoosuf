@@ -201,7 +201,7 @@ def get_platform_stats() -> dict:
         }
 
 
-# ── Community reports ─────────────────────────────────────────────────────────
+# Community reports
 
 def save_report(report_data: dict[str, Any]) -> str | None:
     db = _require_db("save_report")
@@ -234,10 +234,8 @@ def report_exists_for_user(url: str, submitted_by: str) -> bool:
 
 
 def vote_exists_for_user(report_id: str, voter_id: str) -> bool:
-    """
-    Returns True if voter_id has already upvoted report_id.
-    Used by the upvote endpoint to prevent duplicate votes.
-    """
+    # Used by the upvote endpoint to prevent duplicate votes.
+
     db = _require_db("vote_exists_for_user")
     if not db:
         return False
@@ -256,12 +254,8 @@ def vote_exists_for_user(report_id: str, voter_id: str) -> bool:
 
 
 def save_vote(report_id: str, voter_id: str) -> bool:
-    """
-    Saves a community_votes document and increments the report's upvote counter.
-    Returns True on success, False on failure.
-    The vote document is written before the counter so the worst-case outcome
-    of a partial failure is a missed increment, not a double-vote.
-    """
+    # Saves a community_votes document and increments the report's upvote counter.
+
     db = _require_db("save_vote")
     if not db:
         return False
@@ -329,10 +323,8 @@ def get_reports_by_country(country_id: str) -> list[dict[str, Any]]:
 
 
 def upvote_report_by_id(report_id: str) -> bool:
-    """
-    Legacy helper — kept for backward compatibility.
-    New code should use save_vote() which also writes a community_votes record.
-    """
+    # Legacy helper — kept for backward compatibility.
+
     db = _require_db("upvote_report_by_id")
     if not db:
         return False
@@ -358,7 +350,7 @@ def save_feedback(feedback_data: dict[str, Any]) -> str | None:
         return None
 
 
-# ── Crisis events ─────────────────────────────────────────────────────────────
+# Crisis events
 
 def get_active_crisis_events() -> list[dict[str, Any]]:
     db = _require_db("get_active_crisis_events")
@@ -401,7 +393,7 @@ def increment_crisis_scam_count(crisis_id: str) -> None:
         logger.error("increment_crisis_scam_count error: %s", exc)
 
 
-# ── Charities ─────────────────────────────────────────────────────────────────
+# Charities
 
 def get_verified_charities() -> list[dict[str, Any]]:
     db = _require_db("get_verified_charities")
@@ -461,11 +453,8 @@ def get_charities_for_crisis(crisis_id: str) -> list[dict[str, Any]]:
 
 
 def check_if_verified_charity(domain: str) -> dict[str, Any] | None:
-    """
-    Checks whether a domain belongs to a verified charity in the database.
-    Uses server-side Firestore queries with a composite index on
-    (verified==true, domain==X). Falls back to www. prefix variant.
-    """
+    #Checks whether a domain belongs to a verified charity in the database.
+
     db = _require_db("check_if_verified_charity")
     if not db:
         return None
@@ -510,9 +499,6 @@ def get_charity_phones(charity_id: str) -> list[str]:
             .where(filter=FieldFilter("charity_id", "==", charity_id))
             .stream()
         )
-        # FIX: doc.to_dict() returns dict | None.  Without the `or {}` guard,
-        # calling .get() on a None return raises AttributeError at runtime and
-        # is flagged by Pylance as reportOptionalMemberAccess (Ln 469, Col 31).
         return [
             (doc.to_dict() or {}).get("phone_number", "")
             for doc in docs
@@ -522,7 +508,7 @@ def get_charity_phones(charity_id: str) -> list[str]:
         return []
 
 
-# ── Countries ─────────────────────────────────────────────────────────────────
+# Countries
 
 def get_all_countries() -> list[dict[str, Any]]:
     db = _require_db("get_all_countries")
@@ -550,7 +536,7 @@ def get_country(country_id: str) -> dict[str, Any] | None:
         return None
 
 
-# ── User accounts ─────────────────────────────────────────────────────────────
+# User accounts
 
 def create_user(user_data: dict[str, Any]) -> str | None:
     db = _require_db("create_user")
@@ -609,7 +595,7 @@ def update_user(user_id: str, updates: dict[str, Any]) -> bool:
         return False
 
 
-# ── Scam wallets ──────────────────────────────────────────────────────────────
+# Scam wallets
 
 def get_known_scam_wallet_docs() -> list[dict[str, Any]]:
     db = _require_db("get_known_scam_wallet_docs")
