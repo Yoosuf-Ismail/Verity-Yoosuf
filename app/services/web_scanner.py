@@ -616,6 +616,40 @@ def _scrape_with_js(url: str, domain: str = "") -> dict:
             "js_available": True,
         }
 
+def _extract_crisis_keywords_from_text(text: str, domain: str) -> list[str]:
+    # Scans page text for crisis-related keywords and returns matched ones.
+    
+    if not text:
+        return []
+    
+    # Get all crisis events and their keywords
+    try:
+        from app.services.database_service import get_all_crisis_events
+        crisis_events = get_all_crisis_events()
+    except Exception:
+        return []
+    
+    text_lower = text.lower()
+    domain_lower = domain.lower()
+    matched_keywords = set()
+    
+    for event in crisis_events:
+        keywords_raw = event.get("keywords", "")
+        
+        # Parse keywords (can be list or comma-separated string)
+        if isinstance(keywords_raw, list):
+            keywords = [str(k).strip().lower() for k in keywords_raw if str(k).strip()]
+        elif isinstance(keywords_raw, str) and keywords_raw:
+            keywords = [k.strip().lower() for k in keywords_raw.split(",") if k.strip()]
+        else:
+            continue
+        
+        # Check each keyword in page text AND domain
+        for keyword in keywords:
+            if keyword and (keyword in text_lower or keyword in domain_lower):
+                matched_keywords.add(keyword)
+    
+    return sorted(list(matched_keywords))
 
 def scrape_webpage(url: str, domain: str = "") -> dict:
     if not domain:
@@ -720,6 +754,8 @@ def scrape_webpage(url: str, domain: str = "") -> dict:
         len(combined_contact),
         combined_page_anomaly.get("anomaly_type"),
     )
+
+    crisis_keywords_found = _extract_crisis_keywords_from_text(combined_text, domain)
 
     return {
         "success": True,

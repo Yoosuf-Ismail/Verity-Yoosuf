@@ -7,7 +7,15 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-GOOGLE_API_KEY     = os.getenv("GOOGLE_SAFE_BROWSING_KEY", "")
+GOOGLE_SAFE_BROWSING_KEY     = os.getenv("GOOGLE_SAFE_BROWSING_KEY", "")
+
+logger.info(f"Safe Browsing key loaded: {bool(GOOGLE_SAFE_BROWSING_KEY)}")
+
+if GOOGLE_SAFE_BROWSING_KEY:
+    logger.info(
+        f"Safe Browsing key length: {len(GOOGLE_SAFE_BROWSING_KEY)}"
+    )
+
 VIRUSTOTAL_API_KEY = os.getenv("VIRUSTOTAL_API_KEY", "")
 
 GOOGLE_SB_URL  = "https://safebrowsing.googleapis.com/v4/threatMatches:find"
@@ -31,8 +39,8 @@ def check_blacklists(url: str) -> dict:
         return "PhishTank", _check_phishtank(url)
 
     def _run_google():
-        if GOOGLE_API_KEY:
-            logger.debug("Google Safe Browsing key configured (length=%d)", len(GOOGLE_API_KEY))
+        if GOOGLE_SAFE_BROWSING_KEY:
+            logger.debug("Google Safe Browsing key configured (length=%d)", len(GOOGLE_SAFE_BROWSING_KEY))
         else:
             logger.warning("GOOGLE_SAFE_BROWSING_KEY not set — Google Safe Browsing will be skipped")
 
@@ -145,7 +153,7 @@ def _check_google_safe_browsing(url: str) -> dict:
                 },
             }
             response = requests.post(
-                f"{GOOGLE_SB_URL}?key={GOOGLE_API_KEY}",
+                f"{GOOGLE_SB_URL}?key={GOOGLE_SAFE_BROWSING_KEY}",
                 json=payload, timeout=TIMEOUT,
             )
             if response.status_code == 200:
