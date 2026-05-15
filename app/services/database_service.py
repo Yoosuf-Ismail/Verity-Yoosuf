@@ -8,7 +8,6 @@ from google.cloud.firestore_v1 import Client, DocumentSnapshot, Query
 from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud.firestore_v1.transforms import Increment
 from datetime import datetime, timezone
-
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -68,6 +67,38 @@ def save_scan_result(scan_data: dict[str, Any]) -> str | None:
         return None
     try:
         doc_ref = db.collection("scan_results").add(scan_data)
+
+        # Increment counter document — avoids ever scanning all scan_results
+        verdict = (scan_data.get("verdict") or "").replace(" ", "_").upper()
+        if verdict == "SAFE":
+            verdict = "VERY_LOW_RISK"
+
+        counter_ref = db.collection("platform_counters").document("scan_stats")
+        counter_updates: dict[str, Any] = {"total_scans": Increment(1)}
+        if verdict == "HIGH_RISK":
+            counter_updates["high_risk"] = Increment(1)
+        elif verdict == "SUSPICIOUS":
+            counter_updates["suspicious"] = Increment(1)
+        elif verdict == "LOW_RISK":
+            counter_updates["low_risk"] = Increment(1)
+        elif verdict == "VERY_LOW_RISK":
+            counter_updates["very_low_risk"] = Increment(1)
+
+        try:
+            counter_ref.update(counter_updates)
+        except Exception:
+            counter_ref.set({
+                "total_scans":   1,
+                "high_risk":     1 if verdict == "HIGH_RISK" else 0,
+                "suspicious":    1 if verdict == "SUSPICIOUS" else 0,
+                "low_risk":      1 if verdict == "LOW_RISK" else 0,
+                "very_low_risk": 1 if verdict == "VERY_LOW_RISK" else 0,
+            })
+
+        # Invalidate stats cache so next request reads fresh counter
+        from app.utils.cache import invalidate
+        invalidate("platform_stats")
+
         return doc_ref[1].id
     except Exception as exc:
         logger.error("save_scan_result error: %s", exc)
@@ -165,40 +196,31 @@ def get_user_scan_stats(user_id: str) -> dict:
 
 
 def get_platform_stats() -> dict:
+    from app.utils.cache import get_permanent, set as cache_set
+    cached = get_permanent("platform_stats")
+    if cached is not None:
+        return cached
     db = _require_db("get_platform_stats")
     if not db:
-        return {
-            "total_scans":   0,
-            "high_risk":     0,
-            "suspicious":    0,
-            "low_risk":      0,
-            "very_low_risk": 0,
-        }
-
+        return {"total_scans": 0, "high_risk": 0, "suspicious": 0, "low_risk": 0, "very_low_risk": 0}
     try:
-        scans = [_doc_dict(doc) for doc in db.collection("scan_results").stream()]
-
-        def _v(s: dict) -> str:
-            v = (s.get("verdict") or "").replace(" ", "_").upper()
-            return "VERY_LOW_RISK" if v == "SAFE" else v
-
-        return {
-            "total_scans":   len(scans),
-            "high_risk":     sum(1 for s in scans if _v(s) == "HIGH_RISK"),
-            "suspicious":    sum(1 for s in scans if _v(s) == "SUSPICIOUS"),
-            "low_risk":      sum(1 for s in scans if _v(s) == "LOW_RISK"),
-            "very_low_risk": sum(1 for s in scans if _v(s) == "VERY_LOW_RISK"),
-        }
-
+        doc = db.collection("platform_counters").document("scan_stats").get()
+        if doc.exists:
+            data = doc.to_dict() or {}
+            result = {
+                "total_scans":   int(data.get("total_scans", 0)),
+                "high_risk":     int(data.get("high_risk", 0)),
+                "suspicious":    int(data.get("suspicious", 0)),
+                "low_risk":      int(data.get("low_risk", 0)),
+                "very_low_risk": int(data.get("very_low_risk", 0)),
+            }
+        else:
+            result = {"total_scans": 0, "high_risk": 0, "suspicious": 0, "low_risk": 0, "very_low_risk": 0}
+        cache_set("platform_stats", result)
+        return result
     except Exception as exc:
         logger.error("get_platform_stats error: %s", exc)
-        return {
-            "total_scans":   0,
-            "high_risk":     0,
-            "suspicious":    0,
-            "low_risk":      0,
-            "very_low_risk": 0,
-        }
+        return {"total_scans": 0, "high_risk": 0, "suspicious": 0, "low_risk": 0, "very_low_risk": 0}
 
 
 # Community reports
@@ -351,18 +373,24 @@ def save_feedback(feedback_data: dict[str, Any]) -> str | None:
 
 
 # Crisis events
-
 def get_active_crisis_events() -> list[dict[str, Any]]:
+    from app.utils.cache import get_permanent, set as cache_set
+    cached = get_permanent("crisis_events_active")
+    if cached is not None:
+        return cached
     db = _require_db("get_active_crisis_events")
     if not db:
         return []
     try:
-        docs = (
-            db.collection("crisis_events")
-            .where(filter=FieldFilter("status", "==", "active"))
-            .stream()
-        )
-        return [{"id": doc.id, **_doc_dict(doc)} for doc in docs]
+        docs = db.collection("crisis_events").stream()
+        results = []
+        for doc in docs:
+            data = _doc_dict(doc)
+            status = (data.get("status") or "").lower().strip()
+            if status not in ("resolved", "deleted", "closed", "inactive"):
+                results.append({"id": doc.id, **data})
+        cache_set("crisis_events_active", results)
+        return results
     except Exception as exc:
         logger.error("get_active_crisis_events error: %s", exc)
         return []
@@ -394,8 +422,11 @@ def increment_crisis_scam_count(crisis_id: str) -> None:
 
 
 # Charities
-
 def get_verified_charities() -> list[dict[str, Any]]:
+    from app.utils.cache import get_fresh, set as cache_set
+    cached = get_fresh("charities_verified", ttl=86400)  # 24 hours
+    if cached is not None:
+        return cached
     db = _require_db("get_verified_charities")
     if not db:
         return []
@@ -405,7 +436,9 @@ def get_verified_charities() -> list[dict[str, Any]]:
             .where(filter=FieldFilter("verified", "==", True))
             .stream()
         )
-        return [{"id": doc.id, **_doc_dict(doc)} for doc in docs]
+        result = [{"id": doc.id, **_doc_dict(doc)} for doc in docs]
+        cache_set("charities_verified", result)
+        return result
     except Exception as exc:
         logger.error("get_verified_charities error: %s", exc)
         return []

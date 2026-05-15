@@ -12,7 +12,7 @@
     ],
     "status": "active",
     "start_date": "2023-10-07",
-    "severity": "Critical",
+    "severity": "critical",
     "crisis_type": "conflict",
     "description": "Hamas-led attack on Israel on 7 October 2023 triggered large-scale Israeli military operations in Gaza. Over 46000 Palestinians killed and 2.3 million displaced. Largest humanitarian crisis in the Middle East in decades.",
     "keywords": [
@@ -41,7 +41,7 @@
     ],
     "status": "active",
     "start_date": "2022-02-24",
-    "severity": "Critical",
+    "severity": "critical",
     "crisis_type": "conflict",
     "description": "Full-scale Russian military invasion of Ukraine launched 24 February 2022. 6.7 million Ukrainians displaced abroad and 3.7 million internally displaced. Largest European conflict since World War II.",
     "keywords": [
@@ -69,7 +69,7 @@
     ],
     "status": "active",
     "start_date": "2023-04-15",
-    "severity": "Critical",
+    "severity": "critical",
     "crisis_type": "conflict",
     "description": "Armed conflict between the Sudanese Armed Forces and Rapid Support Forces erupted in Khartoum on 15 April 2023. Over 12 million displaced making it the world largest displacement crisis. 25 million facing acute hunger.",
     "keywords": [
@@ -93,7 +93,7 @@
     ],
     "status": "active",
     "start_date": "2021-08-15",
-    "severity": "Critical",
+    "severity": "critical",
     "crisis_type": "conflict",
     "description": "Taliban seizure of power in Afghanistan on 15 August 2021 following US military withdrawal. 23 million people facing acute hunger. GDP fell 20 percent. Women barred from education and employment.",
     "keywords": [
@@ -117,7 +117,7 @@
     ],
     "status": "active",
     "start_date": "2015-03-26",
-    "severity": "Critical",
+    "severity": "critical",
     "crisis_type": "conflict",
     "description": "Civil war in Yemen began March 2015. Over 21 million people in need of humanitarian assistance. Described by the UN as one of the world worst humanitarian crises.",
     "keywords": [
@@ -144,7 +144,7 @@
     ],
     "status": "active",
     "start_date": "2011-03-15",
-    "severity": "Critical",
+    "severity": "critical",
     "crisis_type": "conflict",
     "description": "Syrian civil war began March 2011. 70 percent of population in need of humanitarian assistance. Over 6 million Syrian refugees worldwide and 6.9 million internally displaced.",
     "keywords": [
@@ -168,7 +168,7 @@
     ],
     "status": "active",
     "start_date": "2020-11-04",
-    "severity": "Critical",
+    "severity": "critical",
     "crisis_type": "conflict",
     "description": "Armed conflict in Ethiopia Tigray region began November 2020. Famine conditions and mass atrocities reported. 5.5 million people in need of humanitarian assistance.",
     "keywords": [
@@ -192,7 +192,7 @@
     ],
     "status": "active",
     "start_date": "2022-05-01",
-    "severity": "Critical",
+    "severity": "critical",
     "crisis_type": "famine",
     "description": "Severe drought affected Somalia since 2022 driven by five consecutive failed rainy seasons. Over 8 million people facing food insecurity.",
     "keywords": [
@@ -217,7 +217,7 @@
     ],
     "status": "active",
     "start_date": "2021-02-01",
-    "severity": "Critical",
+    "severity": "critical",
     "crisis_type": "conflict",
     "description": "Military coup in Myanmar on 1 February 2021. Ongoing conflict displacing millions. 18.6 million people in need of humanitarian assistance. 2 million internally displaced.",
     "keywords": [

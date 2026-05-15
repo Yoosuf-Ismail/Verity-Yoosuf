@@ -10,6 +10,9 @@ from app.routes.auth_routes import _get_token_from_request, _decode_token
 from app.services.database_service import get_db, get_user_by_id, update_user
 from app.utils.logger import get_logger
 
+from app.utils.cache import invalidate, invalidate_prefix
+from app.services.crisis_checker import invalidate_crisis_cache
+
 logger = get_logger(__name__)
 
 admin_bp = Blueprint("admin", __name__)
@@ -20,6 +23,10 @@ def _admin_required(f):
 
     @wraps(f)
     def wrapper(*args, **kwargs):
+        # Allow OPTIONS preflight requests without authentication
+        if request.method == "OPTIONS":
+            return f(*args, **kwargs)
+        
         token = _get_token_from_request()
         if not token:
             return jsonify({"error": "You must be logged in"}), 401
@@ -43,25 +50,11 @@ def _snap(ref) -> DocumentSnapshot:
     return cast(DocumentSnapshot, ref.get())
 
 
-# ── GET /admin/users ──────────────────────────────────────────────────────────
-# This endpoint was missing entirely from the original admin_routes.py.
-# The frontend admin.js calls GET /admin/users on every page load of the
-# User Management section, but it was returning 404 because no route existed.
-# This caused "Loading users..." to spin indefinitely (the catch branch
-# showed an error toast but the spinner stayed in place).
+# GET /admin/users
 @admin_bp.route("/admin/users", methods=["GET"])
 @_admin_required
 def list_users(**kwargs):
-    """
-    Returns all user accounts for the admin user management panel.
-
-    Response shape matches what admin.js renderUsers() expects:
-        { users: [ { user_id, username, role, created_at }, ... ], count: N }
-
-    Each user document in Firestore stores the Firestore document ID as the
-    record's identity. We expose it as both 'user_id' and 'id' so the
-    frontend can use either field without breaking.
-    """
+    # Returns all user accounts for the admin user management panel.
     db = get_db()
     if not db:
         return jsonify({"error": "Database not connected"}), 503
@@ -208,8 +201,8 @@ def create_crisis(**kwargs):
     _ts, doc_ref = db.collection("crisis_events").add(crisis)
     crisis_id = doc_ref.id
 
-    from app.services.crisis_checker import invalidate_crisis_cache
     invalidate_crisis_cache()
+    invalidate_prefix("crisis_events")  
 
     logger.info(
         "Admin created crisis: title=%s crisis_id=%s by user_id=%s username=%s",
@@ -218,6 +211,9 @@ def create_crisis(**kwargs):
     )
 
     return jsonify({"message": "Crisis event created", "crisis_id": crisis_id}), 201
+
+import app.routes.map_routes as map_routes
+map_routes._crisis_pins_cache = None
 
 
 @admin_bp.route("/admin/crisis/<crisis_id>", methods=["PUT"])
@@ -260,8 +256,10 @@ def update_crisis(crisis_id: str, **kwargs):
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
     doc_ref.update(updates)
 
-    from app.services.crisis_checker import invalidate_crisis_cache
     invalidate_crisis_cache()
+    invalidate_prefix("crisis_events")
+    import app.routes.map_routes as map_routes
+    map_routes._crisis_pins_cache = None
 
     logger.info(
         "Admin updated crisis: crisis_id=%s fields=%s by user_id=%s username=%s",
@@ -286,8 +284,18 @@ def delete_crisis(crisis_id: str, **kwargs):
 
     doc_ref.delete()
 
-    from app.services.crisis_checker import invalidate_crisis_cache
+    # Invalidate both caches so deleted crisis is immediately gone
     invalidate_crisis_cache()
+    invalidate_prefix("crisis_events")  
+    import app.routes.map_routes as map_routes
+    map_routes._crisis_pins_cache = None
+
+    # Also invalidate domain similarity cache in case crisis domains were cached
+    try:
+        from app.services.domain_similarity import invalidate_domain_cache
+        invalidate_domain_cache()
+    except Exception:
+        pass
 
     logger.info(
         "Admin deleted crisis: crisis_id=%s by user_id=%s username=%s",
@@ -299,9 +307,13 @@ def delete_crisis(crisis_id: str, **kwargs):
     return jsonify({"message": "Crisis event deleted", "crisis_id": crisis_id}), 200
 
 
-@admin_bp.route("/admin/health", methods=["GET"])
+@admin_bp.route("/admin/health", methods=["GET", "OPTIONS"])
 @_admin_required
 def admin_health(**kwargs):
+    # Handle preflight OPTIONS request
+    if request.method == "OPTIONS":
+        return jsonify({"status": "ok"}), 200
+    
     import threading
     db = get_db()
 
@@ -323,23 +335,7 @@ def admin_health(**kwargs):
 @admin_bp.route("/admin/backup/status", methods=["GET"])
 @_admin_required
 def backup_status(**kwargs):
-    """
-    Returns backup file metadata in the shape admin.js expects:
-
-        {
-            "backups":          [ { "filename", "size_kb", "created_at" }, ... ],
-            "backup_count":     N,
-            "last_backup":      "2026-05-12T10:00:00+00:00" | null,
-            "scheduler_status": "running" | "stopped"
-        }
-
-    The original get_backup_status() returned:
-        { last_backup, last_backup_size_kb, backup_count, backup_files: [str, ...] }
-
-    admin.js was iterating data.backups (undefined → empty), so the backup
-    panel always showed "No backup files found" even when backups existed.
-    This wrapper enriches the response to match the frontend's expected shape.
-    """
+    # Returns backup file metadata in the shape admin.js expects
     try:
         import threading
         from app.services.backup_service import get_backup_status
@@ -438,3 +434,34 @@ def restore_backup(**kwargs):
     except Exception as exc:
         logger.error("restore_backup failed: %s", exc)
         return jsonify({"error": "Could not restore backup"}), 500
+
+@admin_bp.route("/admin/init-counters", methods=["POST"])
+@_admin_required
+def init_counters(**kwargs):
+    """Run once to build the counter doc from existing scans. Delete this route after."""
+    db = get_db()
+    if not db:
+        return jsonify({"error": "Database not connected"}), 503
+
+    counts = {"total_scans": 0, "high_risk": 0, "suspicious": 0, "low_risk": 0, "very_low_risk": 0}
+    for doc in db.collection("scan_results").stream():
+        data = doc.to_dict() or {}
+        raw = (data.get("verdict") or "").strip().upper().replace(" ", "_")
+        if raw == "HIGH_RISK":
+            key = "high_risk"
+        elif raw == "SUSPICIOUS":
+            key = "suspicious"
+        elif raw == "LOW_RISK":
+            key = "low_risk"
+        elif raw in ("VERY_LOW_RISK", "SAFE"):
+            key = "very_low_risk"
+        else:
+            key = "very_low_risk"
+        counts["total_scans"] += 1
+        counts[key] += 1
+
+    db.collection("platform_counters").document("scan_stats").set(counts)
+    invalidate("platform_stats")
+
+    logger.info("Counters initialised by %s: %s", kwargs["current_username"], counts)
+    return jsonify({"message": "Done", "counts": counts}), 200

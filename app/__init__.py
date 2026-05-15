@@ -1,6 +1,3 @@
-# app/__init__.py
-# Flask application factory.
-
 import threading
 import time
 from pathlib import Path
@@ -9,18 +6,13 @@ from dotenv import load_dotenv
 from flask import Flask
 from flask_cors import CORS
 
-# Load .env from the project root automatically
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-def _schedule_daily_backup(app: Flask) -> None:
-    """
-    Starts a named background thread that runs a Firestore backup every 24 hours.
-    The thread is named 'backup_scheduler' so the admin health endpoint can
-    confirm it is running without needing a separate status flag.
-    """
 
+
+def _schedule_daily_backup(app: Flask) -> None:
     def backup_loop():
         while True:
-            time.sleep(86400)  # 24 hours
+            time.sleep(86400)
             with app.app_context():
                 try:
                     from app.services.backup_service import run_backup
@@ -40,54 +32,50 @@ def _schedule_daily_backup(app: Flask) -> None:
                     from app.utils.logger import get_logger
                     get_logger(__name__).error("Scheduled backup error: %s", exc)
 
-    # Name the thread so admin_health can detect it by name
-    thread = threading.Thread(
-        target=backup_loop,
-        daemon=True,
-        name="backup_scheduler",
-    )
+    thread = threading.Thread(target=backup_loop, daemon=True, name="backup_scheduler")
     thread.start()
 
 
 def create_app() -> Flask:
-    """
-    Creates and configures the Flask application.
-
-    Returns:
-        Configured Flask application instance.
-    """
     app = Flask(__name__)
 
-    # Load configuration from project root config.py
     from config import DevelopmentConfig
     app.config.from_object(DevelopmentConfig)
 
-    # Prevent debug mode from bypassing custom error handlers
     app.config["PROPAGATE_EXCEPTIONS"] = False
 
-    # Enable CORS so the frontend can call the API
-    CORS(app)
+    # Single CORS setup — allows your frontend origins explicitly
+    CORS(app, resources={
+        r"/api/*": {
+            "origins": [
+                "http://127.0.0.1:5500",
+                "http://127.0.0.1:5501",
+                "http://127.0.0.1:5502",
+                "http://localhost:5500",
+                "http://localhost:5501",
+                "http://localhost:5502",
+                "https://verity-backend.onrender.com",
+            ],
+            "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+            "allow_headers": ["Content-Type", "Authorization"],
+            "supports_credentials": True,
+        }
+    })
 
-    # Connect to Firebase Firestore
     from app.services.database_service import init_firebase
     init_firebase()
 
-    # ---> NEW: Initialize the RoBERTa ML Model <---
     from app.services.roberta_service import init_roberta
     init_roberta()
 
-    # Register clean JSON error handlers
     from app.utils.error_handler import register_error_handlers
     register_error_handlers(app)
 
-    # Register all route blueprints
     from app.routes import register_blueprints
     register_blueprints(app)
 
-    # Start scheduled daily backup (runs every 24 hours in background)
     _schedule_daily_backup(app)
 
-    # Health check endpoint
     @app.route("/health")
     def health():
         from flask import jsonify

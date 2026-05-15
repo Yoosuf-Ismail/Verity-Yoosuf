@@ -21,32 +21,15 @@ logger = get_logger(__name__)
 
 report_bp = Blueprint("report", __name__)
 
-VALID_REASONS = [
-    "Requesting cryptocurrency payments",
-    "No charity registration number visible",
-    "Suspicious domain name",
-    "Impersonating a known charity",
-    "Urgency pressure tactics",
-    "No contact details or physical address",
-    "Recently registered domain",
-    "Poor website quality or broken links",
-    "Requests unusual payment methods",
-    "Other",
-]
-
 
 def _snap_dict(snapshot: DocumentSnapshot) -> dict[str, Any]:
     return cast(dict[str, Any], snapshot.to_dict() or {})
 
 
 def _resolve_submitter_id() -> str:
-    """
-    Resolves the submitter identity from the JWT token.
-    Falls back to 'guest' for unauthenticated requests.
+    #Resolves the submitter identity from the JWT token.
+    #Falls back to 'guest' for unauthenticated requests.
 
-    SECURITY: Never reads user_id from the request body — callers could
-    claim any identity and bypass per-user duplicate detection.
-    """
     try:
         token = _get_token_from_request()
         if token:
@@ -75,18 +58,6 @@ def _normalise_url(raw_url: str) -> str | None:
     return url
 
 
-def _sanitise_reasons(raw_reasons: list) -> list[str]:
-    """
-    Maps each submitted reason to a valid reason.
-    Invalid reasons are silently replaced with "Other" rather than rejected.
-    """
-    return [
-        r if r in VALID_REASONS else "Other"
-        for r in raw_reasons
-        if isinstance(r, str) and r.strip()
-    ]
-
-
 @report_bp.route("/reports", methods=["POST"])
 def submit_report():
     data = request.get_json() or {}
@@ -104,9 +75,9 @@ def submit_report():
     if not isinstance(reasons, list):
         return jsonify({"error": "reasons must be a list"}), 400
 
-    cleaned_reasons = _sanitise_reasons(reasons)
+    cleaned_reasons = [r for r in reasons if isinstance(r, str) and r.strip()]
     if not cleaned_reasons:
-        return jsonify({"error": "at least one valid reason is required"}), 400
+        return jsonify({"error": "at least one reason is required"}), 400
 
     url = _normalise_url(str(data["url"]))
     if not url:
@@ -161,6 +132,30 @@ def submit_report():
     if not report_id:
         return jsonify({"error": "Could not save report"}), 500
 
+    # Increment donation_scam_count on the linked crisis event
+    crisis_name = report.get("crisis")
+    if crisis_name and crisis_name != "Unknown":
+        try:
+            from google.cloud.firestore_v1.base_query import FieldFilter
+            from google.cloud.firestore_v1.transforms import Increment as FSIncrement
+            db = get_db()
+            if db:
+                crises = (
+                    db.collection("crisis_events")
+                    .where(filter=FieldFilter("title", "==", crisis_name))
+                    .limit(1)
+                    .stream()
+                )
+                for c in crises:
+                    c.reference.update({"donation_scam_count": FSIncrement(1)})
+                    from app.utils.cache import invalidate_prefix
+                    import app.routes.map_routes as map_routes
+                    invalidate_prefix("crisis_events")
+                    map_routes._crisis_pins_cache = None
+                    break
+        except Exception as exc:
+            logger.warning("Could not increment scam count: %s", exc)
+
     logger.info(
         "Report submitted: url=%s id=%s submitted_by=%s",
         url,
@@ -208,11 +203,6 @@ def list_my_reports(**kwargs):
     except Exception as exc:
         logger.error("list_my_reports error: %s", exc)
         return jsonify({"error": "Could not load your reports"}), 500
-
-
-@report_bp.route("/reports/reasons", methods=["GET"])
-def get_valid_reasons():
-    return jsonify({"reasons": VALID_REASONS}), 200
 
 
 @report_bp.route("/reports", methods=["GET"])

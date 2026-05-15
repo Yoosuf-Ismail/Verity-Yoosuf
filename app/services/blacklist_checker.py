@@ -39,10 +39,12 @@ def check_blacklists(url: str) -> dict:
         return "PhishTank", _check_phishtank(url)
 
     def _run_google():
-        if GOOGLE_SAFE_BROWSING_KEY:
-            logger.debug("Google Safe Browsing key configured (length=%d)", len(GOOGLE_SAFE_BROWSING_KEY))
-        else:
+        if not GOOGLE_SAFE_BROWSING_KEY:
             logger.warning("GOOGLE_SAFE_BROWSING_KEY not set — Google Safe Browsing will be skipped")
+            return "Google Safe Browsing", None  # Return tuple when skipped
+        
+        logger.debug("Google Safe Browsing key configured (length=%d)", len(GOOGLE_SAFE_BROWSING_KEY))
+        return "Google Safe Browsing", _check_google_safe_browsing(url)  # Return tuple with result
 
     def _run_virustotal():
         if not VIRUSTOTAL_API_KEY:

@@ -15,7 +15,6 @@ logger = get_logger(__name__)
 
 map_bp = Blueprint("map", __name__)
 
-
 def _normalise_verdict(verdict: str) -> str:
     """Converts 'HIGH RISK' (legacy) and 'HIGH_RISK' (current) to a single form."""
     return verdict.replace(" ", "_").upper() if verdict else ""
@@ -109,18 +108,30 @@ def get_map_data():
         return jsonify({"error": "Could not load map data. Please try again."}), 500
 
 
+import time
+
+# Cache: (data, timestamp)
+_crisis_pins_cache: tuple[list, float] | None = None
+_CACHE_TTL_SECONDS = 300  # 5 minutes
+
 @map_bp.route("/map/crises", methods=["GET"])
 def get_crisis_pins():
-    """Returns all active crisis events with coordinates for the map."""
+    global _crisis_pins_cache
+
+    # Return cached result if still fresh
+    if _crisis_pins_cache is not None:
+        data, ts = _crisis_pins_cache
+        if time.time() - ts < _CACHE_TTL_SECONDS:
+            return jsonify(data), 200
+
     try:
         crises = get_active_crisis_events()
-
         all_countries = {c["id"]: c for c in get_all_countries()}
         pins: list[dict] = []
 
         for crisis in crises:
             crisis = crisis or {}
-            crisis_id = crisis.get("id")
+            crisis_id  = crisis.get("id")
             country_id = crisis.get("country_id", "")
 
             raw_affected = crisis.get("affected_countries", "")
@@ -131,37 +142,31 @@ def get_crisis_pins():
             else:
                 affected_countries = []
 
-            primary_country = all_countries.get(country_id, {})
+            primary_country      = all_countries.get(country_id, {})
             primary_country_name = primary_country.get("name", country_id)
 
-            charities = []
-            if crisis_id:
-                try:
-                    charities = get_charities_for_crisis(crisis_id)
-                except Exception as exc:
-                    logger.warning("Could not fetch charities for crisis_id=%s: %s", crisis_id, exc)
-                    charities = []
-
             pins.append({
-                "id": crisis_id,
-                "title": crisis.get("title", ""),
-                "description": crisis.get("description", ""),
-                "crisis_type": crisis.get("crisis_type", ""),
-                "start_date": crisis.get("start_date", ""),
-                "status": crisis.get("status", ""),
-                "severity": crisis.get("severity", ""),
-                "country_id": country_id,
-                "country": primary_country_name,
-                "latitude": crisis.get("latitude", primary_country.get("latitude")),
-                "longitude": crisis.get("longitude", primary_country.get("longitude")),
-                "keywords": crisis.get("keywords", ""),
-                "affected_countries": affected_countries,
+                "id":                  crisis_id,
+                "title":               crisis.get("title", ""),
+                "description":         crisis.get("description", ""),
+                "crisis_type":         crisis.get("crisis_type", ""),
+                "start_date":          crisis.get("start_date", ""),
+                "status":              crisis.get("status", ""),
+                "severity":            crisis.get("severity", ""),
+                "country_id":          country_id,
+                "country":             primary_country_name,
+                "latitude":            crisis.get("latitude", primary_country.get("latitude")),
+                "longitude":           crisis.get("longitude", primary_country.get("longitude")),
+                "keywords":            crisis.get("keywords", ""),
+                "affected_countries":  affected_countries,
                 "donation_scam_count": crisis.get("donation_scam_count", 0),
-                "verified_charities": charities,
+                "verified_charities":  [],
             })
 
+        # Store in cache
+        _crisis_pins_cache = (pins, time.time())
         return jsonify(pins), 200
 
     except Exception as exc:
         logger.error("get_crisis_pins error: %s", exc, exc_info=True)
-        return jsonify({"error": "Could not load crisis pins. Please try again."}), 500
+        return jsonify({"error": str(exc)}), 500

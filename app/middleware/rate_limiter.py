@@ -13,6 +13,11 @@ _request_log: dict[str, deque] = defaultdict(deque)
 DEFAULT_LIMIT:  int = 60
 DEFAULT_WINDOW: int = 3600
 
+# Prune stale keys from _request_log every N requests to prevent memory leak.
+# A stale key is one whose entire deque of timestamps is older than the window.
+# Without pruning, _request_log grows unboundedly with one entry per unique
+# (endpoint, user) pair seen since startup, even for one-time callers.
+
 _PRUNE_EVERY_N_CALLS: int = 500
 _call_counter:        int = 0
 
