@@ -207,35 +207,7 @@ def list_my_reports(**kwargs):
 
 @report_bp.route("/reports", methods=["GET"])
 def list_reports():
-    """
-    Returns community reports ordered by upvotes descending.
-
-    Query params (optional):
-        crisis     (str): Filter by crisis name e.g. ?crisis=Gaza
-        country_id (str): Filter by country e.g. ?country_id=ps
-        status     (str): Filter by status e.g. ?status=pending
-    """
-    crisis_filter  = request.args.get("crisis")
-    country_filter = request.args.get("country_id")
-    status_filter  = request.args.get("status")
-
-    if crisis_filter:
-        reports = get_reports_by_crisis(crisis_filter)
-    elif country_filter:
-        reports = get_reports_by_country(country_filter)
-    else:
-        reports = get_all_reports()
-
-    # Allow combined crisis + country filter
-    if crisis_filter and country_filter:
-        reports = [
-            r for r in reports
-            if r.get("country_id") == country_filter
-        ]
-
-    if status_filter:
-        reports = [r for r in reports if r.get("status") == status_filter]
-
+    reports = get_all_reports()
     return jsonify({
         "count":   len(reports),
         "reports": reports,
