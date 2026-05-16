@@ -1,90 +1,108 @@
+import threading
+import time
+from pathlib import Path
 
-import os
 from dotenv import load_dotenv
+from flask import Flask
+from flask_cors import CORS
 
-load_dotenv()
-
-
-class Config:
-    """Base configuration shared by all environments."""
-
-    # ── Flask ──────────────────────────────────────────────────────────────
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "change-me-in-production")
-    DEBUG: bool = False
-    TESTING: bool = False
-
-    # ── Firebase ───────────────────────────────────────────────────────────
-    FIREBASE_CREDENTIALS_PATH: str = os.getenv("FIREBASE_CREDENTIALS_PATH", "")
-
-    # ── External API Keys ──────────────────────────────────────────────────
-    GOOGLE_SAFE_BROWSING_KEY: str = os.getenv("GOOGLE_SAFE_BROWSING_KEY", "")
-    VIRUSTOTAL_API_KEY: str = os.getenv("VIRUSTOTAL_API_KEY", "")
-    OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
-
-    # ── Rate Limiting ──────────────────────────────────────────────────────
-    # Satisfies: "rate limiting of no more than 60 scan requests per user per hour"
-    RATE_LIMIT_SCANS_PER_HOUR: int = int(os.getenv("RATE_LIMIT_SCANS_PER_HOUR", "60"))
-
-    # ── Request Timeouts ───────────────────────────────────────────────────
-    # Satisfies: "10-second timeout and 3-try retry logic for external API calls"
-    REQUEST_TIMEOUT_SECONDS: int = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "10"))
-    REQUEST_RETRY_ATTEMPTS: int = int(os.getenv("REQUEST_RETRY_ATTEMPTS", "3"))
-
-    # ── Scan Performance ───────────────────────────────────────────────────
-    # Satisfies: "scan results within 20 seconds under normal network conditions"
-    SCRAPE_TIMEOUT_SECONDS: int = int(os.getenv("SCRAPE_TIMEOUT_SECONDS", "15"))
-
-    # ── Risk Score Thresholds ──────────────────────────────────────────────
-    # Satisfies: "allow detection scoring weights to be configurable"
-    RISK_THRESHOLD_HIGH: int = int(os.getenv("RISK_THRESHOLD_HIGH", "40"))
-    RISK_THRESHOLD_SUSPICIOUS: int = int(os.getenv("RISK_THRESHOLD_SUSPICIOUS", "20"))
-
-    # ── Domain Age Thresholds (days) ───────────────────────────────────────
-    # Satisfies: "domains registered after 30 days being flagged as suspicious"
-    DOMAIN_AGE_HIGH_RISK_DAYS: int = int(os.getenv("DOMAIN_AGE_HIGH_RISK_DAYS", "30"))
-    DOMAIN_AGE_SUSPICIOUS_DAYS: int = int(os.getenv("DOMAIN_AGE_SUSPICIOUS_DAYS", "90"))
-    DOMAIN_AGE_CAUTION_DAYS: int = int(os.getenv("DOMAIN_AGE_CAUTION_DAYS", "180"))
-
-    # ── Scoring Weights (max contribution per module) ──────────────────────
-    MAX_SSL_SCORE: int = int(os.getenv("MAX_SSL_SCORE", "25"))
-    MAX_DOMAIN_SCORE: int = int(os.getenv("MAX_DOMAIN_SCORE", "30"))
-    MAX_CRYPTO_SCORE: int = int(os.getenv("MAX_CRYPTO_SCORE", "60"))
-    MAX_URGENCY_SCORE: int = int(os.getenv("MAX_URGENCY_SCORE", "30"))
-    MAX_URL_SCORE: int = int(os.getenv("MAX_URL_SCORE", "30"))
-    MAX_BLACKLIST_SCORE: int = int(os.getenv("MAX_BLACKLIST_SCORE", "60"))
-    MAX_ORG_INFO_SCORE: int = int(os.getenv("MAX_ORG_INFO_SCORE", "15"))
-
-    # ── Domain Similarity Thresholds ───────────────────────────────────────
-    SIMILARITY_HIGH_RISK: int = int(os.getenv("SIMILARITY_HIGH_RISK", "95"))
-    SIMILARITY_SUSPICIOUS: int = int(os.getenv("SIMILARITY_SUSPICIOUS", "75"))
-    SIMILARITY_CAUTION: int = int(os.getenv("SIMILARITY_CAUTION", "55"))
-
-    # ── Crisis Timeline (days after crisis = suspicious) ───────────────────
-    CRISIS_REGISTRATION_WINDOW_DAYS: int = int(
-        os.getenv("CRISIS_REGISTRATION_WINDOW_DAYS", "0")
-    )
+# load environment variables from the .env file in the project root
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 
-class DevelopmentConfig(Config):
-    """Development environment — verbose logging, debug mode on."""
-    DEBUG = True
+def _schedule_daily_backup(app: Flask) -> None:
+    # runs a Firestore backup every 24 hours in a background thread
+
+    def backup_loop():
+        # loops forever, sleeping 24 hours between each backup run
+        while True:
+            time.sleep(86400)  # 86400 seconds = 24 hours
+            with app.app_context():
+                # push Flask app context so services can access the database
+                try:
+                    from app.services.backup_service import run_backup
+                    from app.utils.logger import get_logger
+                    result = run_backup()
+                    if result.get("success"):
+                        # log the backup file path on success
+                        get_logger(__name__).info(
+                            "Scheduled daily backup complete: %s",
+                            result.get("backup_file"),
+                        )
+                    else:
+                        # log the failure reason if the backup did not succeed
+                        get_logger(__name__).error(
+                            "Scheduled daily backup failed: %s",
+                            result.get("error"),
+                        )
+                except Exception as exc:
+                    from app.utils.logger import get_logger
+                    # catch any unexpected errors so the loop never crashes
+                    get_logger(__name__).error("Scheduled backup error: %s", exc)
+
+    # daemon thread exits automatically when the main server process stops
+    thread = threading.Thread(target=backup_loop, daemon=True, name="backup_scheduler")
+    thread.start()
 
 
-class ProductionConfig(Config):
-    """Production environment — debug off, stricter settings."""
-    DEBUG = False
+def create_app() -> Flask:
+    # application factory — creates and configures the full Flask app on startup
 
+    app = Flask(__name__)
 
-class TestingConfig(Config):
-    """Testing environment — used by pytest."""
-    TESTING = True
-    DEBUG = True
+    # load all config values from the DevelopmentConfig class
+    from config import DevelopmentConfig
+    app.config.from_object(DevelopmentConfig)
 
+    # ensure custom error handlers are always invoked even in debug mode
+    app.config["PROPAGATE_EXCEPTIONS"] = False
 
-# Map string names to config classes — used by create_app()
-config_map = {
-    "development": DevelopmentConfig,
-    "production": ProductionConfig,
-    "testing": TestingConfig,
-    "default": DevelopmentConfig,
-}
+    # allow cross-origin requests from the frontend and deployed backend
+    CORS(app, resources={
+        r"/api/*": {
+            "origins": [
+                # local development frontend ports
+                "http://127.0.0.1:5500",
+                "http://127.0.0.1:5501",
+                "http://127.0.0.1:5502",
+                "http://localhost:5500",
+                "http://localhost:5501",
+                "http://localhost:5502",
+                # deployed backend on Render
+                "https://verity-backend.onrender.com",
+            ],
+            # allowed HTTP methods for all API routes
+            "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+            # allow JSON and JWT auth headers from the frontend
+            "allow_headers": ["Content-Type", "Authorization"],
+            # allow cookies to be sent with cross-origin requests
+            "supports_credentials": True,
+        }
+    })
+
+    # connect to Firebase Firestore before any routes are registered
+    from app.services.database_service import init_firebase
+    init_firebase()
+
+    # load both ML models into GPU memory before the first scan request arrives
+    from app.services.roberta_service import init_roberta
+    init_roberta()
+
+    # register centralised JSON error handlers for all HTTP error codes
+    from app.utils.error_handler import register_error_handlers
+    register_error_handlers(app)
+
+    # attach all route blueprints so Flask knows which URL maps to which function
+    from app.routes import register_blueprints
+    register_blueprints(app)
+
+    # start the 24 hour backup scheduler in a background daemon thread
+    _schedule_daily_backup(app)
+
+    @app.route("/health")
+    def health():
+        # simple health check endpoint to confirm the server is running
+        from flask import jsonify
+        return jsonify({"status": "ok", "project": "VERITY"})
+
+    return app

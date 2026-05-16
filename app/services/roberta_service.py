@@ -4,55 +4,48 @@ from typing import Optional
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-
-# Global model instances — loaded once at startup and reused for all predictions
-
-roberta_detector = None    # English RoBERTa scam detection model instance
-sinhala_detector = None    # Sinhala XLM-RoBERTa scam detection model instance
+# global English RoBERTa model instance loaded once at startup and reused for all predictions
+roberta_detector = None
+# global Sinhala XLM-RoBERTa model instance loaded once at startup and reused for all predictions
+sinhala_detector = None
 
 
 class RobertaScamDetector:
     def __init__(self, model_path: str, language: str = "en"):
-        """
-        Loads a scam detection model into GPU/CPU memory.
-        Args:
-            model_path: Path to the model folder
-            language:   'en' for English, 'si' for Sinhala
-        """
-        # Raise immediately if the model folder does not exist at the given path
+        # loads a fine-tuned scam detection model from disk into GPU or CPU memory
+
+        # raise immediately if the model folder does not exist at the given path
         if not os.path.exists(model_path):
             raise FileNotFoundError(
                 f"Model not found at '{model_path}'. "
                 f"Place the model folder in the project root next to run.py"
             )
 
-        self.language = language  # Store language code for routing and result labelling
+        # store the language code for routing and result labelling
+        self.language = language
         model_name = "Sinhala XLM-RoBERTa" if language == "si" else "English RoBERTa"
         print(f"Loading {model_name} model from {model_path}...")
 
-        # Load the tokenizer and model weights from the saved model directory
+        # load the tokenizer and model weights from the saved model directory
         self.tokenizer = AutoTokenizer.from_pretrained(model_path)
         self.model = AutoModelForSequenceClassification.from_pretrained(model_path)
 
-        # Use CUDA GPU if available for faster inference, otherwise fall back to CPU
+        # use CUDA GPU if available for faster inference, otherwise fall back to CPU
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.model.to(self.device)   # Move model weights to the selected device
-        self.model.eval()            # Set model to evaluation mode — disables dropout
+        # move all model weights to the selected device
+        self.model.to(self.device)
+        # set model to evaluation mode to disable dropout during prediction
+        self.model.eval()
 
-        # Binary classification label map: 0 = legitimate, 1 = scam
+        # binary classification label map used to convert model output index to readable label
         self.label_map = {0: "legit", 1: "scam"}
 
         print(f"{model_name} loaded on {self.device.upper()}!")
 
     def predict(self, text: str) -> dict:
-        """
-        Runs text through the model and returns verdict + confidence.
-        Args:
-            text: Text to analyze
-        Returns:
-            dict with label, confidence, language, label_raw
-        """
-        # Return an unknown result for empty or whitespace-only input
+        # runs text through the model and returns the verdict and confidence score
+
+        # return an unknown result immediately for empty or whitespace-only input
         if not text or not text.strip():
             return {
                 "label":      "unknown",
@@ -61,84 +54,74 @@ class RobertaScamDetector:
                 "language":   self.language,
             }
 
-        # Tokenize the input text and move tensors to the model's device
+        # tokenize the input text and move the resulting tensors to the model device
         inputs = self.tokenizer(
             text,
-            return_tensors="pt",   # Return PyTorch tensors
-            truncation=True,       # Truncate text that exceeds max_length
-            padding=True,          # Pad shorter sequences to the same length
-            max_length=256,        # Maximum token length the model can process
+            return_tensors="pt",   # return PyTorch tensors
+            truncation=True,       # truncate text that exceeds max_length
+            padding=True,          # pad shorter sequences to a consistent length
+            max_length=256,        # maximum token length the model can process
         ).to(self.device)
 
-        with torch.no_grad():  # Disable gradient tracking for inference to save memory
+        with torch.no_grad():
+            # disable gradient tracking during inference to reduce memory usage
             outputs = self.model(**inputs)
-            # Convert raw logits to probabilities using softmax
+            # convert raw logits to probabilities using softmax
             probs = torch.nn.functional.softmax(outputs.logits, dim=-1)
-            # Get the index of the highest probability class
+            # get the index of the class with the highest probability
             prediction_index = int(torch.argmax(probs, dim=-1).item())
-            # Extract the confidence score for the predicted class
+            # extract the confidence score for the predicted class
             confidence = float(probs[0][prediction_index].item())
 
-        # Map the predicted index to a human-readable label
+        # map the predicted index to a human-readable legit or scam label
         label = self.label_map.get(prediction_index, "unknown")
 
         return {
-            "label":      label,           # "legit" or "scam"
-            "label_raw":  f"LABEL_{prediction_index}",  # Raw model output label
-            "confidence": confidence,      # Probability of the predicted class (0.0–1.0)
-            "language":   self.language,   # Language code the model was trained on
+            "label":      label,                          # legit or scam
+            "label_raw":  f"LABEL_{prediction_index}",   # raw model output label for debugging
+            "confidence": confidence,                     # probability of the predicted class
+            "language":   self.language,                  # language code this model was trained on
         }
 
 
-
-# Language Detection
-
-
 def _detect_language(text: str) -> str:
-    """
-    Auto-detects if text is Sinhala or English based on Unicode character ranges.
-    Sinhala Unicode range: U+0D80 to U+0DFF
-    Returns 'si' if Sinhala, 'en' otherwise.
-    """
+    # detects whether page text is Sinhala or English using Unicode character range analysis
     if not text:
-        return "en"  # Default to English for empty input
+        # default to English for empty input
+        return "en"
 
-    # Count characters that fall within the Sinhala Unicode block
+    # count characters that fall within the Sinhala Unicode block U+0D80 to U+0DFF
     sinhala_chars = sum(
         1 for char in text
         if "\u0D80" <= char <= "\u0DFF"
     )
 
-    # Classify as Sinhala if more than 5% of characters are Sinhala script
+    # classify as Sinhala if more than 5% of characters are Sinhala script
     ratio = sinhala_chars / max(len(text), 1)
     return "si" if ratio > 0.05 else "en"
 
 
-
-# Auto-detect and route to correct model
-
-
 def predict_with_auto_detect(text: str) -> dict:
-    """
-    Auto-detects the input language and routes the prediction to the correct model.
-    Falls back to the English model if the Sinhala model is unavailable.
-    """
-    # Determine whether the text is primarily Sinhala or English
+    # detects the input language and routes the prediction to the correct model automatically
+
+    # determine whether the page text is primarily Sinhala or English
     detected_lang = _detect_language(text)
 
-    # Route Sinhala text to the XLM-RoBERTa model if it has been loaded
     if detected_lang == "si" and sinhala_detector is not None:
+        # route Sinhala text to the XLM-RoBERTa model
         result = sinhala_detector.predict(text)
-        result["model_used"] = "sinhala_xlm_roberta"  # Tag the result with the model used
+        # tag the result with which model produced the prediction
+        result["model_used"] = "sinhala_xlm_roberta"
         return result
 
-    # Route English text (or Sinhala fallback) to the English RoBERTa model
     if roberta_detector is not None:
+        # route English text or Sinhala fallback to the English RoBERTa model
         result = roberta_detector.predict(text)
-        result["model_used"] = "english_roberta"  # Tag the result with the model used
+        # tag the result with which model produced the prediction
+        result["model_used"] = "english_roberta"
         return result
 
-    # Return a structured error result if neither model has been loaded
+    # return a structured error result if neither model has been loaded at startup
     return {
         "label":      "unknown",
         "label_raw":  "NO_MODEL",
@@ -149,25 +132,17 @@ def predict_with_auto_detect(text: str) -> dict:
     }
 
 
-
-# Initialization — called once on Flask startup
-
-
 def init_roberta():
-    """
-    Loads both English and Sinhala models into memory when Flask starts.
-    Models are kept in GPU/CPU memory for fast per-request predictions.
-    """
-    global roberta_detector, sinhala_detector  # Modify the module-level model instances
+    # loads both English and Sinhala models into memory when Flask starts up
+    global roberta_detector, sinhala_detector
 
-    # Resolve the project root directory (two levels up from this service file)
+    # resolve the project root directory two levels up from this service file
     base_dir = os.path.dirname(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     )
 
-    #  Load English RoBERTa 
     if roberta_detector is None:
-        # Build the full path to the English model folder in the project root
+        # build the full path to the English model folder in the project root
         english_path = os.path.join(base_dir, "final_roberta_scam_model")
         try:
             roberta_detector = RobertaScamDetector(
@@ -175,14 +150,13 @@ def init_roberta():
                 language="en"
             )
         except FileNotFoundError as e:
-            # Non-fatal — English model is optional if Sinhala model is present
+            # non-fatal — scan continues with Sinhala model only if English model is missing
             print(f"English RoBERTa not found — skipping: {e}")
         except Exception as e:
             print(f"Failed to load English RoBERTa: {e}")
 
-    # Load Sinhala XLM-RoBERTa
     if sinhala_detector is None:
-        # Build the full path to the Sinhala model folder in the project root
+        # build the full path to the Sinhala model folder in the project root
         sinhala_path = os.path.join(base_dir, "final_sinhala_scam_model")
         try:
             sinhala_detector = RobertaScamDetector(
@@ -190,7 +164,7 @@ def init_roberta():
                 language="si"
             )
         except FileNotFoundError as e:
-            # Non-fatal — Sinhala model is optional if English model is present
+            # non-fatal — scan continues with English model only if Sinhala model is missing
             print(f"Sinhala RoBERTa not found — skipping: {e}")
         except Exception as e:
             print(f"Failed to load Sinhala RoBERTa: {e}")
