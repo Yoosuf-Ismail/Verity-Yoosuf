@@ -14,3 +14,4 @@ requests==2.32.3
 requests-html==0.10.0
 transformers==4.44.0
 urllib3==2.2.3
+torch==2.12.0
